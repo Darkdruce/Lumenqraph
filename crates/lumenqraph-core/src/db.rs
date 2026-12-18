@@ -161,6 +161,7 @@ pub async fn connect_with_retry(
                 Box::pin(async move {
                     conn.execute("SET TIME ZONE 'UTC'").await?;
                     conn.execute("SET statement_timeout = '15s'").await?;
+                    conn.execute("SET statement_timeout = '15s'").await?;
                     Ok(())
                 })
             })
