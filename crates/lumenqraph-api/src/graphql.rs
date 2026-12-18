@@ -26,6 +26,8 @@ pub fn build_schema(pool: PgPool, config: &GraphqlConfig) -> AppSchema {
     let mut schema_builder = Schema::build(QueryRoot, EmptyMutation, EmptySubscription)
         .data(pool)
         .limit_depth(config.max_depth)
+        // Bound query fan-out as well as HTTP request volume. This applies to
+        // nested selections before any resolver starts issuing SQL.
         .limit_complexity(config.max_complexity);
 
     if !config.introspection_enabled {
@@ -290,6 +292,7 @@ impl QueryRoot {
              FROM contract_summaries
              WHERE event_count > 0
                AND ($1::bigint IS NULL OR (last_seen_ledger, contract_id) < ($1, $2))
+             -- Stable keyset order: last_seen_ledger plus a unique tie-breaker.
              ORDER BY last_seen_ledger DESC, contract_id
              LIMIT $3",
         )
@@ -297,7 +300,7 @@ impl QueryRoot {
         .bind(after_contract_id)
         .bind(limit + 1)
         .fetch_all(pool)
-        .await?;
+        .await.map_err(|_| async_graphql::Error::new("Database query failed"))?;
 
         let has_next_page = rows.len() as i64 > limit;
         let mut edges: Vec<ContractEdge> = rows
@@ -343,7 +346,7 @@ impl QueryRoot {
         )
         .bind(CONTRACTS_DEPRECATED_CAP)
         .fetch_all(pool)
-        .await?;
+        .await.map_err(|_| async_graphql::Error::new("Database query failed"))?;
         Ok(rows.into_iter().map(ContractStat::from).collect())
     }
 
@@ -381,7 +384,7 @@ impl QueryRoot {
         .bind(after_id)
         .bind(limit + 1)
         .fetch_all(pool)
-        .await?;
+        .await.map_err(|_| async_graphql::Error::new("Database query failed"))?;
 
         Ok(build_event_connection(rows, limit))
     }
@@ -426,7 +429,7 @@ impl QueryRoot {
         .bind(after_id)
         .bind(limit + 1)
         .fetch_all(pool)
-        .await?;
+        .await.map_err(|_| async_graphql::Error::new("Database query failed"))?;
 
         Ok(build_transfer_connection(rows, limit))
     }
@@ -447,7 +450,7 @@ impl QueryRoot {
         .bind(&contract_id)
         .bind(limit)
         .fetch_all(pool)
-        .await?;
+        .await.map_err(|_| async_graphql::Error::new("Database query failed"))?;
         Ok(rows
             .into_iter()
             .map(|(ledger, storage, captured_at)| StateVersion {
@@ -491,7 +494,7 @@ impl QueryRoot {
         .bind(&label)
         .bind(limit)
         .fetch_all(pool)
-        .await?;
+        .await.map_err(|_| async_graphql::Error::new("Database query failed"))?;
         Ok(rows
             .into_iter()
             .map(
