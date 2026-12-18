@@ -270,6 +270,7 @@ const CONTRACTS_DEPRECATED_CAP: i64 = 200;
 impl QueryRoot {
     /// Cursor-paginated contracts the indexer has seen events for, newest first.
     /// Uses the contract_summaries table (maintained by a trigger) for constant-time performance.
+    /// Cursor ties are resolved by contract_id for deterministic page boundaries.
     async fn contracts(
         &self,
         ctx: &Context<'_>,
