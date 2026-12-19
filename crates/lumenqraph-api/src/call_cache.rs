@@ -75,7 +75,7 @@ impl CallCache {
             return None;
         }
         let key = self.make_key(contract_id, function, args, scope);
-        let mut cache = self.inner.lock().unwrap();
+        let mut cache = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         match cache.get(&key) {
             Some((value, inserted_at)) if inserted_at.elapsed() < self.ttl => {
                 self.hits.fetch_add(1, Ordering::Relaxed);
@@ -120,7 +120,7 @@ impl CallCache {
     /// Drop every cached result for one contract, e.g. after its WASM changed
     /// on-chain, so the next call re-reads state through the new interface.
     pub fn invalidate_contract(&self, contract_id: &str) {
-        let mut cache = self.inner.lock().unwrap();
+        let mut cache = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stale: Vec<Key> = cache
             .iter()
             .filter(|(key, _)| key.contract_id == contract_id)
@@ -148,7 +148,7 @@ impl CallCache {
 
     /// Get current cache size (number of entries, for Prometheus metrics).
     pub fn size(&self) -> usize {
-        self.inner.lock().unwrap().len()
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
     }
 
     fn make_key(

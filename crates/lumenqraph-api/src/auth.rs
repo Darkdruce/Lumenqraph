@@ -492,7 +492,7 @@ pub async fn metrics_auth(
 
 pub async fn auth_and_rate_limit(
     State(state): State<AppState>,
-    ConnectInfo(socket_addr): ConnectInfo<SocketAddr>,
+    ConnectInfo(_socket_addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     req: Request,
     next: Next,
@@ -522,6 +522,8 @@ pub async fn auth_and_rate_limit(
         None => return Err(ApiError::unauthorized("missing API key")),
     };
 
+    // Treat malformed/non-positive persisted limits as the strictest valid limit.
+    let limit = limit.max(1);
     let rl_status = state.limiter.check(&identity, limit).await;
     if !rl_status.allowed {
         if is_authenticated {

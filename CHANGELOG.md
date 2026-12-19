@@ -66,6 +66,10 @@ Breaking changes will be documented in the changelog with migration guidance whe
   `group_by=event_name`, buckets came back in random order; they are now
   newest-first like ungrouped responses, with ledger buckets ordered
   numerically (#858).
+- GraphQL resolvers no longer return raw `sqlx` / driver error text to clients.
+  Database failures map to a generic `"internal error"` message with
+  `extensions.code = "INTERNAL"` (logged server-side), and bad cursors use
+  `BAD_USER_INPUT`, matching REST's `ApiError::Internal` sanitisation (#821).
 - Indexer `/health` returned HTTP 200 even when degraded, so Docker
   `HEALTHCHECK`, Kubernetes probes and Fly checks could not detect a stuck
   poller; it now returns 503 when the cursor has not advanced for

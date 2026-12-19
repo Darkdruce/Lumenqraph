@@ -16,7 +16,7 @@ function fmtDate(s: string | undefined): string {
 }
 
 export function esc(s: unknown): string {
-  return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c as '&'|'<'|'>']));
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c as '&'|'<'|'>'|'"'|"'"]));
 }
 
 function short(s: string, n = 12): string {
@@ -89,11 +89,16 @@ export function updateContractList(contracts: Contract[], selected: string | nul
   for (const c of contracts) {
     const li = document.createElement('li');
     li.className = c.contract_id === selected ? 'active' : '';
+    li.tabIndex = 0;
+    li.setAttribute('role', 'button');
+    li.setAttribute('aria-label', `Select contract ${c.contract_id}`);
     const cid = c.contract_id;
-    li.innerHTML = `<div class="cid">${esc(short(cid, 10))}
-        <a class="ext" href="${seUrl('contract', cid)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="View on Stellar.Expert">↗</a></div>
+  li.innerHTML = `<div class="cid">${esc(short(cid, 10))}
+        <a class="ext" href="${seUrl('contract', cid)}" target="_blank" rel="noopener" title="View on Stellar.Expert">↗</a></div>
       <div class="meta">${fmt(c.event_count)} events · ledgers ${fmt(c.first_seen_ledger)}–${fmt(c.last_seen_ledger)}</div>`;
-    li.onclick = () => window.dispatchEvent(new CustomEvent('selectContract', { detail: { cid } }));
+    const select = () => window.dispatchEvent(new CustomEvent('selectContract', { detail: { cid } }));
+    li.onclick = select;
+    li.onkeydown = (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); } };
     ul.appendChild(li);
   }
   if (hasMore) {
@@ -198,7 +203,7 @@ export function renderInterface(iface: Record<string, unknown>, version?: number
   const head = version
     ? `<div class="summary"><span>Interface at <strong>v${version}</strong></span>
          <span class="muted">·</span><span class="muted">observed ${fmtDate(iface.observed_at as string)}</span>
-         <span class="muted">·</span><a href="#" onclick="window.dispatchEvent(new CustomEvent('setTab', {detail:{tab:'interface'}}));return false;">show current</a>
+         <span class="muted">·</span><a href="#" data-set-tab="interface">show current</a>
          <span class="muted">·</span>${sdkLink}</div>`
     : `<div class="muted" style="padding:.4rem .6rem">${(i.functions||[]).length} functions · ${(i.events||[]).length} events · ${typeRows(i).length} types${iface.fetched_at ? ' · fetched ' + fmtDate(iface.fetched_at as string) : ''} · ${sdkLink}</div>`;
   const section = (label: string, col: string, rows: string) =>
@@ -253,7 +258,7 @@ export function renderVersionItem(cid: string, v: VersionInfo): string {
       <span class="ver">v${v.version}</span>
       ${badge}
       <span class="tl-when">${fmtDate(v.observed_at)}</span>
-      <a href="#" onclick="window.dispatchEvent(new CustomEvent('viewVersion', {detail:{cid:'${esc(cid)}',version:${v.version}}}));return false;" title="Show the full interface at this version">interface</a>
+    <a href="#" data-view-version="${v.version}" title="Show the full interface at this version">interface</a>
     </div>
     <div class="tl-hash" title="${esc(v.wasm_hash || '')}">wasm ${esc(short(v.wasm_hash || '—', 6))}${prev}</div>
     ${body}

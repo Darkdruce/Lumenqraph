@@ -178,7 +178,7 @@ impl SpecCache {
     /// The confirmed kind of a cached contract, or `None` when unknown or not
     /// cached. Backs the kind resolver used to gate vertical projections.
     pub fn contract_kind(&self, contract_id: &str) -> Option<ContractKind> {
-        self.inner.lock().unwrap().peek(contract_id)?.kind
+        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).peek(contract_id)?.kind
     }
 
     /// Resolver closure for `store::*_with_resolver`.
@@ -211,7 +211,7 @@ impl SpecCache {
     /// Prefers the version in force at `ledger` when known, falling back to the
     /// current spec.
     pub fn get_cached(&self, contract_id: &str, ledger: i64) -> Option<Arc<ContractSpec>> {
-        let mut map = self.inner.lock().unwrap();
+        let mut map = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = map.get(contract_id)?;
         if let Some(spec) = cached.version_at(ledger) {
             return Some(spec);
@@ -241,7 +241,7 @@ impl SpecCache {
         // Single-flight: serialise fetches per contract, then re-check the
         // cache, so a burst of misses costs one fetch, not one each.
         let gate = {
-            let mut inflight = self.inflight.lock().unwrap();
+            let mut inflight = self.inflight.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             inflight
                 .entry(contract_id.to_string())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
@@ -256,7 +256,7 @@ impl SpecCache {
         };
         // Drop the gate once nobody else holds it, so the map doesn't grow.
         {
-            let mut inflight = self.inflight.lock().unwrap();
+            let mut inflight = self.inflight.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(g) = inflight.get(contract_id) {
                 if Arc::strong_count(g) <= 2 {
                     inflight.remove(contract_id);
@@ -272,7 +272,7 @@ impl SpecCache {
     ///   transient failure (no retry),
     /// - `None` when the entry is missing or its TTL has expired (fetch needed).
     fn try_cached(&self, contract_id: &str, ledger: i64) -> Option<Option<Arc<ContractSpec>>> {
-        let mut map = self.inner.lock().unwrap();
+        let mut map = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = map.get(contract_id)?;
         match &cached.spec {
             CachedSpec::Spec(_) => {
@@ -354,7 +354,7 @@ impl SpecCache {
         };
         let versions = Arc::new(loaded.versions);
         {
-            let mut map = self.inner.lock().unwrap();
+            let mut map = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             map.put(
                 contract_id.to_string(),
                 Cached {
@@ -397,7 +397,7 @@ impl SpecCache {
     ) {
         // Only the check holds the lock; the reload below must not.
         let cached_hash = {
-            let mut map = self.inner.lock().unwrap();
+            let mut map = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             map.get(contract_id).and_then(|c| c.wasm_hash.clone())
         };
         // #739: on a cache miss (never loaded since restart, or evicted under
@@ -428,7 +428,7 @@ impl SpecCache {
         };
         if is_stale {
             {
-                let mut map = self.inner.lock().unwrap();
+                let mut map = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 map.pop(contract_id);
                 self.cache_size.store(map.len(), Ordering::Relaxed);
             }
@@ -961,7 +961,7 @@ mod tests {
     #[test]
     fn a_sac_contract_resolves_to_fungible_token() {
         let cache = SpecCache::new(16, 1);
-        cache.inner.lock().unwrap().put(
+        cache.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).put(
             "CSAC".to_string(),
             Cached {
                 spec: CachedSpec::NoSpec,
@@ -981,7 +981,7 @@ mod tests {
         let cache = SpecCache::new(16, 1);
         let (_, spec) = spec_with_arities(&[("balance", 1), ("transfer", 3), ("name", 0)]);
         let kind = classify_kind(&spec);
-        cache.inner.lock().unwrap().put(
+        cache.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner).put(
             "CNFT".to_string(),
             Cached {
                 spec: CachedSpec::Spec(Arc::new(spec)),

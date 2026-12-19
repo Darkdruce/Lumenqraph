@@ -53,7 +53,7 @@ impl ConcurrencyLimiter {
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0);
 
-        let mut ips = self.ips.lock().unwrap();
+        let mut ips = self.ips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         // Bound memory: prune stale entries if map is too large.
         // Stale IPs with 0 in-flight are safe to evict; 10 seconds inactivity threshold.
@@ -87,7 +87,7 @@ impl ConcurrencyLimiter {
 
     /// Release a request for this IP when it completes.
     pub fn release(&self, ip: &str) {
-        let mut ips = self.ips.lock().unwrap();
+        let mut ips = self.ips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(state) = ips.get_mut(ip) {
             if state.in_flight > 0 {
                 state.in_flight -= 1;
@@ -164,7 +164,7 @@ impl SseStreamLimiter {
     /// Returns the status; on `allowed == false` the caller should respond
     /// with 429/503 and must NOT call `release`.
     pub fn acquire(&self, key: &str, max_per_key: usize, max_global: usize) -> SseStreamStatus {
-        let mut per_key = self.per_key.lock().unwrap();
+        let mut per_key = self.per_key.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
         let current_key = per_key.get(key).copied().unwrap_or(0);
         let current_global = self.global.load(Ordering::SeqCst);
@@ -192,7 +192,7 @@ impl SseStreamLimiter {
 
     /// Release a previously acquired stream slot for `key`.
     pub fn release(&self, key: &str) {
-        let mut per_key = self.per_key.lock().unwrap();
+        let mut per_key = self.per_key.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(count) = per_key.get_mut(key) {
             if *count > 0 {
                 *count -= 1;

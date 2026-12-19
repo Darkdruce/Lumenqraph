@@ -5,9 +5,11 @@ import type { Contract, EventRecord, Transfer } from './types';
 
 let selected: string | null = null;
 let tab = 'events';
-let healthTimer: NodeJS.Timeout | null = null;
+let healthTimer: ReturnType<typeof setInterval> | null = null;
 let mounts: Record<string, string> = {};
 let ifaceVersion: number | null = null;
+// Generation guard prevents stale requests from replacing newer contract or tab views.
+let tabLoadGeneration = 0;
 
 // Contract list, paged by `next_cursor`. Polling refreshes the first page
 // without discarding pages the user has already loaded.
@@ -123,7 +125,11 @@ function selectContract(cid: string): void {
 function setTab(t: string): void {
   ifaceVersion = null;
   tab = t;
-  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', (b as HTMLElement & {dataset:{tab:string}}).dataset.tab === t));
+  document.querySelectorAll('.tabs button').forEach(b => {
+    const active = (b as HTMLElement & {dataset:{tab:string}}).dataset.tab === t;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
   loadTab();
 }
 
@@ -226,6 +232,7 @@ function connect(): void {
 }
 
 async function loadTab(): Promise<void> {
+  const generation = ++tabLoadGeneration;
   if (!selected) { ui.setContent('<div class="empty">No contract selected.</div>'); return; }
   const cid = selected;
   ui.setLoading();
@@ -233,16 +240,19 @@ async function loadTab(): Promise<void> {
     if (tab === 'events' || tab === 'transfers') {
       const kind: Listing['kind'] = tab === 'transfers' ? 'transfers' : 'events';
       const page = kind === 'events' ? await api.listEvents(cid) : await api.listTransfers(cid);
+      if (generation !== tabLoadGeneration || cid !== selected || tab !== kind) return;
       listing = { kind, cid, rows: page.data, cursor: page.next_cursor, hasMore: page.has_more };
       renderListing();
     } else if (tab === 'state') {
       const s = await api.getState(cid);
+      if (generation !== tabLoadGeneration || cid !== selected || tab !== 'state') return;
       const v = s.versions && s.versions[0];
       ui.setContent(v
         ? `<div class="muted" style="padding:.4rem .6rem">Instance storage @ ledger ${Number(v.ledger).toLocaleString()} · captured ${ui.esc(v.captured_at)}</div><pre>${ui.esc(JSON.stringify(v.storage, null, 2))}</pre>`
         : '<div class="empty">No state snapshots (enable STATE_INDEXING on the indexer).</div>');
     } else if (tab === 'holders') {
       const d = await api.getData(cid);
+      if (generation !== tabLoadGeneration || cid !== selected || tab !== 'holders') return;
       ui.setContent(ui.table(d.keys, [
         { label: 'Holder / key', render: r => `<code>${ui.esc(JSON.stringify(r.key).slice(0, 28))}</code>` },
         { label: 'Value', render: r => `<code>${ui.esc(JSON.stringify(r.value))}</code>` },
@@ -250,12 +260,15 @@ async function loadTab(): Promise<void> {
       ]));
     } else if (tab === 'interface') {
       const iface = await api.getInterface(cid, ifaceVersion ?? undefined);
+      if (generation !== tabLoadGeneration || cid !== selected || tab !== 'interface') return;
       ui.setContent(ui.renderInterface(iface, ifaceVersion ?? undefined, cid));
     } else if (tab === 'upgrades') {
       const h = await api.getInterfaceHistory(cid);
+      if (generation !== tabLoadGeneration || cid !== selected || tab !== 'upgrades') return;
       ui.setContent(ui.renderUpgrades(cid, h.versions || []));
     }
   } catch (e) {
+    if (generation !== tabLoadGeneration || cid !== selected) return;
     ui.setContent(`<div class="empty">${ui.esc(e instanceof Error ? e.message : String(e))}</div>`);
   }
 }
@@ -314,7 +327,13 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // One delegate on #detail covers the "Load more" button, which is re-rendered with each table.
   $<HTMLElement>('detail').addEventListener('click', (e: Event) => {
-    if ((e.target as HTMLElement).closest('#loadMoreBtn')) loadMoreRows();
+    const target = e.target as HTMLElement;
+    if (target.closest('#loadMoreBtn')) loadMoreRows();
+    const tabLink = target.closest<HTMLElement>('[data-set-tab]');
+    if (tabLink) { e.preventDefault(); setTab(tabLink.dataset.setTab!); }
+    const versionLink = target.closest<HTMLElement>('[data-view-version]');
+    if (versionLink && selected) { e.preventDefault(); viewVersion(selected, Number(versionLink.dataset.viewVersion)); }
+    if (target.closest('.cid .ext')) e.stopPropagation();
   });
 
   window.addEventListener('viewVersion', (e: Event) => {
@@ -326,6 +345,8 @@ window.addEventListener('DOMContentLoaded', () => {
   for (const btn of document.querySelectorAll('.tabs button')) {
     const button = btn as HTMLElement & {dataset:{tab:string}};
     button.addEventListener('click', () => setTab(button.dataset.tab));
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-selected', button.classList.contains('active') ? 'true' : 'false');
   }
 
   ($<HTMLButtonElement>('decodeBtn')).addEventListener('click', decodeAny);

@@ -128,7 +128,7 @@ mod tests {
         headers: HeaderMap,
         body: Bytes,
     ) -> axum::http::StatusCode {
-        state.received.lock().unwrap().push((headers, body));
+        state.received.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((headers, body));
         axum::http::StatusCode::OK
     }
 
@@ -394,7 +394,7 @@ mod tests {
         // Give the sink task a moment to process the request.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
-        let calls = received_calls.lock().unwrap();
+        let calls = received_calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(calls.len(), 1, "sink must have received exactly one POST");
         let sig_header = calls[0]
             .0
