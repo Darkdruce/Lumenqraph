@@ -12,6 +12,16 @@ use uuid::Uuid;
 
 const MAX_REQUEST_ID_LENGTH: usize = 128;
 
+/// Accept only short, printable request IDs so a hostile `X-Request-Id` cannot
+/// bloat logs or inject control characters.
+fn is_valid_request_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_REQUEST_ID_LENGTH
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
+}
+
 #[derive(Clone, Debug)]
 pub struct RequestId(pub Arc<String>);
 
@@ -86,7 +96,7 @@ mod tests {
 
     impl io::Write for SharedBuf {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
+            self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(buf);
             Ok(buf.len())
         }
 
@@ -143,7 +153,7 @@ mod tests {
             "req-trace-test-123"
         );
 
-        let raw = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        let raw = String::from_utf8(buf.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()).unwrap();
         let entries: Vec<serde_json::Value> = raw
             .lines()
             .filter(|l| !l.trim().is_empty())

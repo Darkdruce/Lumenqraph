@@ -47,7 +47,7 @@ pub async fn list_transfers(
     };
 
     let transfers: Vec<TokenTransfer> = sqlx::query_as(
-        "SELECT event_id, contract_id, from_addr, to_addr, amount, kind, ledger, ledger_closed_at
+        "SELECT event_id, contract_id, from_addr, to_addr, amount::text AS amount, kind, ledger, ledger_closed_at
          FROM token_transfers
          WHERE contract_id = $1
            AND ($2::text IS NULL OR from_addr = $2)

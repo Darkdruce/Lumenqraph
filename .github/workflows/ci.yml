@@ -298,34 +298,72 @@ jobs:
       - name: Build (release)
         run: cargo build --locked --workspace --release
 
-  # Issues #606/#607: codegen emits TypeScript and Python from contract-controlled
-  # on-chain specs (docs and names). Prove hostile docs/names stay syntactically
-  # inert by compiling the generated output: `tsc --noEmit` for TypeScript and
-  # `python -m py_compile` for Python. The codegen tests write the hostile
-  # fixtures to $CODEGEN_DUMP_DIR when that env var is set.
+  # Issues #606/#607/#882: codegen emits TypeScript, Python and Rust from
+  # contract-controlled on-chain specs (docs and names). Prove hostile
+  # docs/names stay syntactically inert and that every golden spec plus the
+  # adversarial fixtures compile in all three target languages:
+  #   - TypeScript: `tsc --noEmit --strict`
+  #   - Python:     `python -m mypy --strict` (falls back to py_compile)
+  #   - Rust:       `cargo check` on a throwaway crate
+  # The codegen tests write the fixtures to $CODEGEN_DUMP_DIR when that env var
+  # is set. Runs on PRs touching codegen.rs and on the weekly schedule.
   codegen-output-compile:
-    name: Codegen Output Compile (tsc, py_compile)
+    name: Codegen Output Compile (tsc, mypy, rustc)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name != 'schedule'
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.changed_files, 0) == false) ||
+      github.event_name == 'push'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Decide whether codegen changed
+        id: changed
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            git fetch --no-tags origin "$BASE_SHA" || true
+            if git diff --name-only "$BASE_SHA"...HEAD -- \
+                crates/lumenqraph-core/src/codegen.rs \
+                crates/lumenqraph-core/tests/golden.rs | grep -q .; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # stable
+        if: steps.changed.outputs.run == 'true'
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        if: steps.changed.outputs.run == 'true'
         with:
           key: codegen-output-compile
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.changed.outputs.run == 'true'
         with:
           node-version: "20"
       - name: Set up Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: steps.changed.outputs.run == 'true'
         with:
           python-version: "3.12"
-      - name: Install TypeScript
-        run: npm install --no-save --no-package-lock typescript@5
-      - name: Generate hostile codegen fixtures
+      - name: Install TypeScript and mypy
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          npm install --no-save --no-package-lock typescript@5
+          pip install mypy
+      - name: Generate golden and adversarial codegen fixtures
+        if: steps.changed.outputs.run == 'true'
         env:
           CODEGEN_DUMP_DIR: ${{ runner.temp }}/codegen-out
         run: |
@@ -334,6 +372,7 @@ jobs:
           echo "Generated files:"
           find "$CODEGEN_DUMP_DIR" -type f -print
       - name: Type-check generated TypeScript
+        if: steps.changed.outputs.run == 'true'
         run: |
           shopt -s nullglob
           files=("$RUNNER_TEMP"/codegen-out/*.ts)
@@ -342,7 +381,8 @@ jobs:
             exit 1
           fi
           npx tsc --noEmit --strict --target ES2020 --module ES2020 "${files[@]}"
-      - name: Compile generated Python
+      - name: Type-check generated Python
+        if: steps.changed.outputs.run == 'true'
         run: |
           shopt -s nullglob
           files=("$RUNNER_TEMP"/codegen-out/*.py)
@@ -351,6 +391,33 @@ jobs:
             exit 1
           fi
           python -m py_compile "${files[@]}"
+          python -m mypy --strict "${files[@]}"
+      - name: Compile generated Rust in a throwaway crate
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/codegen-out/*.rs)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No generated Rust fixtures were produced."
+            exit 1
+          fi
+          crate="$RUNNER_TEMP/codegen-rust-check"
+          rm -rf "$crate"
+          mkdir -p "$crate/src"
+          cat > "$crate/Cargo.toml" <<'EOF'
+          [package]
+          name = "codegen-rust-check"
+          version = "0.0.0"
+          edition = "2021"
+
+          [lib]
+          path = "src/lib.rs"
+          EOF
+          : > "$crate/src/lib.rs"
+          for f in "${files[@]}"; do
+            echo "include!(\"$f\");" >> "$crate/src/lib.rs"
+          done
+          cargo check --manifest-path "$crate/Cargo.toml"
 
   # Issue #222: OpenAPI spec drift check.
   # Generates the spec from utoipa annotations (via --print-openapi) and
@@ -599,6 +666,93 @@ jobs:
           done
           exit $status
 
+  # Issue #855: every operation in openapi.yaml must have a method in the
+  # TypeScript SDK and both Python clients (or a documented exclusion).
+  sdk-parity:
+    name: SDK Parity (openapi.yaml operationIds)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Compare SDK methods with operationIds
+        run: python3 scripts/check_sdk_parity.py
+
+  # Issues #853/#854/#856: type-check, test and build the TypeScript SDK (ESM +
+  # CommonJS), then pack the tarball exactly as npm publish would.
+  typescript-sdk:
+    name: TypeScript SDK (typecheck, test, build, pack)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name != 'schedule'
+    defaults:
+      run:
+        working-directory: sdk/typescript
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: sdk/typescript/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Check SDK_VERSION matches package.json
+        run: npm run version:check
+      - name: Type-check
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build (ESM + CommonJS)
+        run: npm run build
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk-pack"
+          npm pack --pack-destination "$RUNNER_TEMP/sdk-pack"
+      - name: Upload packed tarball
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: typescript-sdk-tarball
+          path: ${{ runner.temp }}/sdk-pack/*.tgz
+          if-no-files-found: error
+          retention-days: 3
+
+  # Issue #853: install the packed tarball into clean ESM and CommonJS projects
+  # on every supported Node version and load it with import and require().
+  typescript-sdk-consumers:
+    name: TypeScript SDK consumers (Node ${{ matrix.node-version }})
+    needs: typescript-sdk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["18", "20", "22"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Download packed tarball
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: typescript-sdk-tarball
+          path: ${{ runner.temp }}/sdk-pack
+      - name: Import (ESM) and require (CommonJS) the tarball
+        run: |
+          shopt -s nullglob
+          tarballs=("$RUNNER_TEMP"/sdk-pack/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one packed tarball, found ${#tarballs[@]}"
+            exit 1
+          fi
+          node sdk/typescript/scripts/smoke-pack.mjs "${tarballs[0]}"
+
   # Issue #538: the explorer has lint, build and Playwright smoke tests that
   # were never run in CI. Run them here so regressions (including XSS-relevant
   # rendering changes) fail before merge.
@@ -619,6 +773,16 @@ jobs:
         run: npm ci
       - name: Lint
         run: npm run lint
+      # Issue #887: type-check with Node typings excluded from src/ so
+      # browser code cannot depend on Node globals by accident.
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Reject NodeJS types in browser source
+        run: |
+          if grep -rn NodeJS src; then
+            echo "::error::NodeJS types must not be used in explorer/src (browser code)."
+            exit 1
+          fi
       - name: Build
         run: npm run build
       # Issue #637: index.html is a source file. The build must never rewrite
@@ -630,6 +794,22 @@ jobs:
         run: npx playwright install --with-deps chromium firefox webkit
       - name: Test (Playwright smoke)
         run: npm test
+
+  # Issue #888: every MCP tool registered in crates/lumenqraph-mcp must be
+  # documented in docs/MCP.md, so agents can discover and allowlist them.
+  mcp-tools-docs:
+    name: MCP Tools Documentation Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Check every registered MCP tool is documented
+        run: python3 scripts/check_mcp_tools_docs.py
 
   # Validate Grafana dashboard metrics against metrics defined in Rust code
   # Issue #642: the sample Prometheus config must scrape every service that

@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS token_transfers (
     contract_id       TEXT        NOT NULL,
     from_addr         TEXT,
     to_addr           TEXT,
-    amount            TEXT        NOT NULL,
+    amount            NUMERIC(39, 0) NOT NULL,
     ledger            BIGINT      NOT NULL,
     ledger_closed_at  TIMESTAMPTZ NOT NULL
 );

@@ -143,77 +143,95 @@ impl ApiConfig {
         Ok(Self {
             database_url: std::env::var("DATABASE_URL").context("missing DATABASE_URL")?,
             db: DbConfig {
-                max_connections: env_parse("DATABASE_MAX_CONNECTIONS", 10)?,
-                min_connections: env_parse("DATABASE_MIN_CONNECTIONS", 1)?,
-                acquire_timeout_secs: env_parse("DATABASE_ACQUIRE_TIMEOUT_SECS", 30)?,
-                idle_timeout_secs: env_parse("DATABASE_IDLE_TIMEOUT_SECS", 600)?,
-                connect_retries: env_parse("DATABASE_CONNECT_RETRIES", 30)?,
+                max_connections: env_range("DATABASE_MAX_CONNECTIONS", 10, 1, 10_000)?,
+                min_connections: env_range("DATABASE_MIN_CONNECTIONS", 1, 0, 10_000)?,
+                acquire_timeout_secs: env_range("DATABASE_ACQUIRE_TIMEOUT_SECS", 30, 1, 86_400)?,
+                idle_timeout_secs: env_range("DATABASE_IDLE_TIMEOUT_SECS", 600, 1, 86_400)?,
+                connect_retries: env_range("DATABASE_CONNECT_RETRIES", 30, 0, 10_000)?,
             },
             bind_addr: env_string("API_BIND_ADDR", "0.0.0.0:8080"),
             rpc_url: std::env::var("RPC_URL").context("missing RPC_URL")?,
-            rpc_timeout_secs: env_parse("RPC_TIMEOUT_SECS", 30)?,
-            request_timeout_secs: env_parse("API_REQUEST_TIMEOUT_SECS", 60)?,
-            shutdown_timeout_secs: env_parse("API_SHUTDOWN_TIMEOUT_SECS", 30)?,
+            rpc_timeout_secs: env_range("RPC_TIMEOUT_SECS", 30, 1, 3_600)?,
+            request_timeout_secs: env_range("API_REQUEST_TIMEOUT_SECS", 60, 1, 3_600)?,
+            shutdown_timeout_secs: env_range("API_SHUTDOWN_TIMEOUT_SECS", 30, 1, 3_600)?,
             max_body_bytes,
             cors_allowed_origins,
             explorer_dir: env_string("EXPLORER_DIR", "explorer"),
 
             require_auth: env_bool("REQUIRE_API_KEY", false)?,
-            anon_rate_limit: env_parse("ANON_RATE_LIMIT_PER_MIN", 60)?,
+            anon_rate_limit: env_range("ANON_RATE_LIMIT_PER_MIN", 60, 0, 1_000_000)?,
             rate_limit: RateLimitSettings::parse(
                 &env_string("RATE_LIMIT_BACKEND", "memory"),
                 std::env::var("REDIS_URL").ok().as_deref(),
                 &env_string("RATE_LIMIT_FAIL_MODE", "open"),
             )?,
             rpc_require_auth: env_bool("RPC_REQUIRE_API_KEY", false)?,
-            rpc_anon_rate_limit: env_parse("RPC_ROUTE_RATE_LIMIT_PER_MIN", 10)?,
+            rpc_anon_rate_limit: env_range("RPC_ROUTE_RATE_LIMIT_PER_MIN", 10, 0, 1_000_000)?,
             metrics_require_auth: env_bool("METRICS_REQUIRE_API_KEY", false)?,
             trust_xff: env_bool("RATE_LIMIT_TRUST_XFF", false)?,
-            max_concurrent_per_ip: env_parse("MAX_CONCURRENT_PER_IP", 100)?,
+            max_concurrent_per_ip: env_range("MAX_CONCURRENT_PER_IP", 100, 1, 100_000)?,
 
-            call_cache_max_entries: env_parse("CALL_CACHE_MAX_ENTRIES", 1000)?,
-            call_cache_ttl_secs: env_parse("CALL_CACHE_TTL_SECS", 5)?,
-            read_max_request_size: env_parse("READ_MAX_REQUEST_SIZE", 256 * 1024)?,
-            read_max_args_size: env_parse("READ_MAX_ARGS_SIZE", 128 * 1024)?,
+            call_cache_max_entries: env_range("CALL_CACHE_MAX_ENTRIES", 1000, 1, 10_000_000)?,
+            call_cache_ttl_secs: env_range("CALL_CACHE_TTL_SECS", 5, 1, 86_400)?,
+            read_max_request_size: env_range("READ_MAX_REQUEST_SIZE", 256 * 1024, 1, 64 * 1024 * 1024)?,
+            read_max_args_size: env_range("READ_MAX_ARGS_SIZE", 128 * 1024, 1, 64 * 1024 * 1024)?,
 
-            readyz_lag_threshold: env_parse("READYZ_LAG_THRESHOLD", 100)?,
-            readyz_max_age_secs: env_parse("READYZ_MAX_AGE_SECS", 120)?,
-            health_max_lag_ledgers: env_parse("HEALTH_MAX_LAG_LEDGERS", 100)?,
-            health_max_stale_secs: env_parse("HEALTH_MAX_STALE_SECS", 120)?,
+            readyz_lag_threshold: env_range("READYZ_LAG_THRESHOLD", 100, 0, 10_000_000)?,
+            readyz_max_age_secs: env_range("READYZ_MAX_AGE_SECS", 120, 1, 86_400)?,
+            health_max_lag_ledgers: env_range("HEALTH_MAX_LAG_LEDGERS", 100, 0, 10_000_000)?,
+            health_max_stale_secs: env_range("HEALTH_MAX_STALE_SECS", 120, 1, 86_400)?,
             readyz_require_fresh_index: env_bool("READYZ_REQUIRE_FRESH_INDEX", false)?,
 
-            api_key_cache_capacity: env_positive("API_KEY_CACHE_CAPACITY", 2000)?,
-            api_key_cache_ttl_secs: env_parse("API_KEY_CACHE_TTL_SECS", 30)?,
-            api_key_cache_neg_ttl_secs: env_parse("API_KEY_CACHE_NEG_TTL_SECS", 5)?,
+            api_key_cache_capacity: env_range("API_KEY_CACHE_CAPACITY", 2000, 1, 10_000_000)?,
+            api_key_cache_ttl_secs: env_range("API_KEY_CACHE_TTL_SECS", 30, 1, 86_400)?,
+            api_key_cache_neg_ttl_secs: env_range("API_KEY_CACHE_NEG_TTL_SECS", 5, 1, 86_400)?,
 
             graphql: GraphqlConfig {
-                max_depth: env_parse("GRAPHQL_MAX_DEPTH", 12)?,
-                max_complexity: env_parse("GRAPHQL_MAX_COMPLEXITY", 1000)?,
+                max_depth: env_range("GRAPHQL_MAX_DEPTH", 12, 1, 100)?,
+                max_complexity: env_range("GRAPHQL_MAX_COMPLEXITY", 1000, 1, 1_000_000)?,
                 introspection_enabled: env_bool("GRAPHQL_INTROSPECTION_ENABLED", false)?,
             },
 
             webhook_encryption_key,
-            webhook_delivery_retention_days: env_parse("WEBHOOK_DELIVERY_RETENTION_DAYS", 14i64)?,
+            webhook_delivery_retention_days: env_range(
+                "WEBHOOK_DELIVERY_RETENTION_DAYS",
+                14i64,
+                0,
+                3_650,
+            )?,
             admin_token: std::env::var("ADMIN_TOKEN").ok().filter(|t| !t.is_empty()),
 
             mounts: crate::routes::proxy::parse_mounts(&env_string("INSTANCE_MOUNTS", "")),
             proxy: ProxyConfig {
-                connect_timeout_secs: env_parse(
+                connect_timeout_secs: env_range(
                     "PROXY_CONNECT_TIMEOUT_SECS",
                     proxy_defaults.connect_timeout_secs,
+                    1,
+                    3_600,
                 )?,
-                timeout_secs: env_parse("PROXY_TIMEOUT_SECS", proxy_defaults.timeout_secs)?,
-                pool_max_idle_per_host: env_parse(
+                timeout_secs: env_range(
+                    "PROXY_TIMEOUT_SECS",
+                    proxy_defaults.timeout_secs,
+                    1,
+                    3_600,
+                )?,
+                pool_max_idle_per_host: env_range(
                     "PROXY_POOL_MAX_IDLE_PER_HOST",
                     proxy_defaults.pool_max_idle_per_host,
+                    1,
+                    10_000,
                 )?,
-                max_response_bytes: env_parse(
+                max_response_bytes: env_range(
                     "PROXY_MAX_RESPONSE_BYTES",
                     proxy_defaults.max_response_bytes,
+                    1,
+                    1024 * 1024 * 1024,
                 )?,
-                rate_limit_per_min: env_parse(
+                rate_limit_per_min: env_range(
                     "PROXY_RATE_LIMIT_PER_MIN",
                     proxy_defaults.rate_limit_per_min,
+                    0,
+                    1_000_000,
                 )?,
             },
         })
@@ -305,52 +323,88 @@ impl ApiConfig {
 /// encryption key never reach the logs.
 impl fmt::Debug for ApiConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Exhaustive destructuring (no `..`): adding a field to `ApiConfig`
+        // breaks compilation here until it is emitted in the startup log.
+        let ApiConfig {
+            database_url,
+            db,
+            bind_addr,
+            rpc_url,
+            rpc_timeout_secs,
+            request_timeout_secs,
+            shutdown_timeout_secs,
+            max_body_bytes,
+            cors_allowed_origins,
+            explorer_dir,
+            require_auth,
+            anon_rate_limit,
+            rate_limit,
+            rpc_require_auth,
+            rpc_anon_rate_limit,
+            metrics_require_auth,
+            trust_xff,
+            max_concurrent_per_ip,
+            call_cache_max_entries,
+            call_cache_ttl_secs,
+            read_max_request_size,
+            read_max_args_size,
+            readyz_lag_threshold,
+            readyz_max_age_secs,
+            health_max_lag_ledgers,
+            health_max_stale_secs,
+            readyz_require_fresh_index,
+            api_key_cache_capacity,
+            api_key_cache_ttl_secs,
+            api_key_cache_neg_ttl_secs,
+            graphql,
+            webhook_encryption_key,
+            webhook_delivery_retention_days,
+            admin_token,
+            mounts,
+            proxy,
+        } = self;
+
         f.debug_struct("ApiConfig")
-            .field("database_url", &redact_url(&self.database_url))
-            .field("db", &self.db)
-            .field("bind_addr", &self.bind_addr)
-            .field("rpc_url", &redact_url(&self.rpc_url))
-            .field("rpc_timeout_secs", &self.rpc_timeout_secs)
-            .field("request_timeout_secs", &self.request_timeout_secs)
-            .field("shutdown_timeout_secs", &self.shutdown_timeout_secs)
-            .field("max_body_bytes", &self.max_body_bytes)
-            .field("cors_allowed_origins", &self.cors_allowed_origins)
-            .field("explorer_dir", &self.explorer_dir)
-            .field("require_auth", &self.require_auth)
-            .field("anon_rate_limit", &self.anon_rate_limit)
-            .field("rate_limit_backend", &self.rate_limit.backend)
-            .field("rate_limit_fail_mode", &self.rate_limit.fail_mode)
-            .field("rpc_require_auth", &self.rpc_require_auth)
-            .field("rpc_anon_rate_limit", &self.rpc_anon_rate_limit)
-            .field("metrics_require_auth", &self.metrics_require_auth)
-            .field("trust_xff", &self.trust_xff)
-            .field("max_concurrent_per_ip", &self.max_concurrent_per_ip)
-            .field("call_cache_max_entries", &self.call_cache_max_entries)
-            .field("call_cache_ttl_secs", &self.call_cache_ttl_secs)
-            .field("read_max_request_size", &self.read_max_request_size)
-            .field("read_max_args_size", &self.read_max_args_size)
-            .field("readyz_lag_threshold", &self.readyz_lag_threshold)
-            .field("readyz_max_age_secs", &self.readyz_max_age_secs)
-            .field("health_max_lag_ledgers", &self.health_max_lag_ledgers)
-            .field("health_max_stale_secs", &self.health_max_stale_secs)
-            .field(
-                "readyz_require_fresh_index",
-                &self.readyz_require_fresh_index,
-            )
-            .field("api_key_cache_capacity", &self.api_key_cache_capacity)
-            .field("api_key_cache_ttl_secs", &self.api_key_cache_ttl_secs)
-            .field(
-                "api_key_cache_neg_ttl_secs",
-                &self.api_key_cache_neg_ttl_secs,
-            )
-            .field("graphql", &self.graphql)
+            .field("database_url", &redact_url(database_url))
+            .field("db", db)
+            .field("bind_addr", bind_addr)
+            .field("rpc_url", &redact_url(rpc_url))
+            .field("rpc_timeout_secs", rpc_timeout_secs)
+            .field("request_timeout_secs", request_timeout_secs)
+            .field("shutdown_timeout_secs", shutdown_timeout_secs)
+            .field("max_body_bytes", max_body_bytes)
+            .field("cors_allowed_origins", cors_allowed_origins)
+            .field("explorer_dir", explorer_dir)
+            .field("require_auth", require_auth)
+            .field("anon_rate_limit", anon_rate_limit)
+            .field("rate_limit_backend", &rate_limit.backend)
+            .field("rate_limit_fail_mode", &rate_limit.fail_mode)
+            .field("rpc_require_auth", rpc_require_auth)
+            .field("rpc_anon_rate_limit", rpc_anon_rate_limit)
+            .field("metrics_require_auth", metrics_require_auth)
+            .field("trust_xff", trust_xff)
+            .field("max_concurrent_per_ip", max_concurrent_per_ip)
+            .field("call_cache_max_entries", call_cache_max_entries)
+            .field("call_cache_ttl_secs", call_cache_ttl_secs)
+            .field("read_max_request_size", read_max_request_size)
+            .field("read_max_args_size", read_max_args_size)
+            .field("readyz_lag_threshold", readyz_lag_threshold)
+            .field("readyz_max_age_secs", readyz_max_age_secs)
+            .field("health_max_lag_ledgers", health_max_lag_ledgers)
+            .field("health_max_stale_secs", health_max_stale_secs)
+            .field("readyz_require_fresh_index", readyz_require_fresh_index)
+            .field("api_key_cache_capacity", api_key_cache_capacity)
+            .field("api_key_cache_ttl_secs", api_key_cache_ttl_secs)
+            .field("api_key_cache_neg_ttl_secs", api_key_cache_neg_ttl_secs)
+            .field("graphql", graphql)
             .field("webhook_encryption_key", &"[REDACTED]")
             .field(
                 "webhook_delivery_retention_days",
-                &self.webhook_delivery_retention_days,
+                webhook_delivery_retention_days,
             )
-            .field("mounts", &self.mounts)
-            .field("proxy", &self.proxy)
+            .field("admin_token", &admin_token.as_ref().map(|_| "[REDACTED]"))
+            .field("mounts", mounts)
+            .field("proxy", proxy)
             .finish()
     }
 }
@@ -449,9 +503,27 @@ fn parse_cors_origin(entry: &str) -> anyhow::Result<String> {
 }
 
 /// Like `env_parse`, but rejects zero (used for sizes that must be non-empty).
+#[allow(dead_code)]
 fn env_positive(key: &str, default: usize) -> anyhow::Result<usize> {
     let value: usize = env_parse(key, default)?;
     anyhow::ensure!(value > 0, "invalid {key}=0: must be at least 1");
+    Ok(value)
+}
+
+/// Parse `key` as a number in the inclusive range `[min, max]`, or return
+/// `default` when unset/empty. Out-of-range values are a startup error naming
+/// the variable and the accepted range (#881).
+fn env_range<T>(key: &str, default: T, min: T, max: T) -> anyhow::Result<T>
+where
+    T: FromStr + PartialOrd + fmt::Display + Copy,
+    T::Err: fmt::Display,
+{
+    let value: T = env_parse(key, default)?;
+    if value < min || value > max {
+        anyhow::bail!(
+            "invalid {key}={value}: must be between {min} and {max} (inclusive)"
+        );
+    }
     Ok(value)
 }
 
@@ -535,6 +607,66 @@ mod tests {
     }
 
     #[test]
+    fn env_range_rejects_out_of_range_values_naming_variable_and_range() {
+        // (key, min, max, invalid values)
+        let cases: &[(&str, i64, i64, &[&str])] = &[
+            ("RPC_TIMEOUT_SECS", 1, 3_600, &["0", "-1", "999999999"]),
+            ("API_REQUEST_TIMEOUT_SECS", 1, 3_600, &["0", "-5", "999999999"]),
+            ("API_SHUTDOWN_TIMEOUT_SECS", 1, 3_600, &["0", "-1", "999999999"]),
+            ("MAX_CONCURRENT_PER_IP", 1, 100_000, &["0", "-1", "999999999"]),
+            ("CALL_CACHE_MAX_ENTRIES", 1, 10_000_000, &["0", "-1", "999999999"]),
+            ("CALL_CACHE_TTL_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+            ("READYZ_LAG_THRESHOLD", 0, 10_000_000, &["-1", "999999999"]),
+            ("READYZ_MAX_AGE_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+            ("HEALTH_MAX_LAG_LEDGERS", 0, 10_000_000, &["-1", "999999999"]),
+            ("HEALTH_MAX_STALE_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+            ("DATABASE_MAX_CONNECTIONS", 1, 10_000, &["0", "-1", "999999999"]),
+            ("DATABASE_MIN_CONNECTIONS", 0, 10_000, &["-1", "999999999"]),
+            ("DATABASE_ACQUIRE_TIMEOUT_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+            ("DATABASE_IDLE_TIMEOUT_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+            ("DATABASE_CONNECT_RETRIES", 0, 10_000, &["-1", "999999999"]),
+            ("PROXY_CONNECT_TIMEOUT_SECS", 1, 3_600, &["0", "-1", "999999999"]),
+            ("PROXY_TIMEOUT_SECS", 1, 3_600, &["0", "-1", "999999999"]),
+            ("PROXY_POOL_MAX_IDLE_PER_HOST", 1, 10_000, &["0", "-1", "999999999"]),
+            ("PROXY_MAX_RESPONSE_BYTES", 1, 1024 * 1024 * 1024, &["0", "-1", "999999999999"]),
+            ("API_KEY_CACHE_CAPACITY", 1, 10_000_000, &["0", "-1", "999999999"]),
+            ("API_KEY_CACHE_TTL_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+            ("API_KEY_CACHE_NEG_TTL_SECS", 1, 86_400, &["0", "-1", "999999999"]),
+        ];
+
+        for (key, min, max, invalid_values) in cases {
+            for raw in *invalid_values {
+                std::env::set_var(key, raw);
+                let err = env_range::<i64>(key, *min, *min, *max)
+                    .unwrap_err()
+                    .to_string();
+                std::env::remove_var(key);
+                assert!(
+                    err.contains(key),
+                    "{key}={raw}: error should name the variable: {err}"
+                );
+                assert!(
+                    err.contains(&min.to_string()) && err.contains(&max.to_string()),
+                    "{key}={raw}: error should state the range [{min}, {max}]: {err}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn env_range_accepts_bounds_and_default() {
+        let key = "LUMENQRAPH_TEST_CONFIG_RANGE";
+        std::env::remove_var(key);
+        assert_eq!(env_range::<i64>(key, 5, 1, 10).unwrap(), 5);
+
+        std::env::set_var(key, "1");
+        assert_eq!(env_range::<i64>(key, 5, 1, 10).unwrap(), 1);
+        std::env::set_var(key, "10");
+        assert_eq!(env_range::<i64>(key, 5, 1, 10).unwrap(), 10);
+        std::env::remove_var(key);
+    }
+
+    #[test]
     fn debug_output_redacts_secrets() {
         assert_eq!(
             redact_url("postgres://user:hunter2@db:5432/x"),
@@ -547,6 +679,62 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("super-secret-webhook-key"));
+    }
+
+    #[test]
+    fn debug_output_contains_every_field_and_redacts_secrets() {
+        let mut config = ApiConfig::test_default();
+        config.database_url = "postgres://user:hunter2@db:5432/x".into();
+        config.rpc_url = "https://user:rpcpass@rpc.example".into();
+        config.webhook_encryption_key = "super-secret-webhook-key".into();
+        config.admin_token = Some("super-secret-admin-token".into());
+
+        let debug = format!("{config:?}");
+        for field in [
+            "database_url",
+            "db",
+            "bind_addr",
+            "rpc_url",
+            "rpc_timeout_secs",
+            "request_timeout_secs",
+            "shutdown_timeout_secs",
+            "max_body_bytes",
+            "cors_allowed_origins",
+            "explorer_dir",
+            "require_auth",
+            "anon_rate_limit",
+            "rate_limit_backend",
+            "rate_limit_fail_mode",
+            "rpc_require_auth",
+            "rpc_anon_rate_limit",
+            "metrics_require_auth",
+            "trust_xff",
+            "max_concurrent_per_ip",
+            "call_cache_max_entries",
+            "call_cache_ttl_secs",
+            "read_max_request_size",
+            "read_max_args_size",
+            "readyz_lag_threshold",
+            "readyz_max_age_secs",
+            "health_max_lag_ledgers",
+            "health_max_stale_secs",
+            "readyz_require_fresh_index",
+            "api_key_cache_capacity",
+            "api_key_cache_ttl_secs",
+            "api_key_cache_neg_ttl_secs",
+            "graphql",
+            "webhook_encryption_key",
+            "webhook_delivery_retention_days",
+            "admin_token",
+            "mounts",
+            "proxy",
+        ] {
+            assert!(debug.contains(field), "Debug output missing {field}: {debug}");
+        }
+        assert!(!debug.contains("hunter2"));
+        assert!(!debug.contains("rpcpass"));
+        assert!(!debug.contains("super-secret-webhook-key"));
+        assert!(!debug.contains("super-secret-admin-token"));
     }
 }
 

@@ -664,7 +664,7 @@ impl RpcClient {
                         error = %e,
                         "RPC endpoint unreachable at startup; will verify before first use"
                     );
-                    self.unverified.lock().unwrap().insert(idx);
+                    self.unverified.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(idx);
                     continue;
                 }
             };
@@ -683,14 +683,14 @@ impl RpcClient {
                 self.urls.len()
             )
         })?;
-        *self.network_passphrase.lock().unwrap() = Some(passphrase.clone());
+        *self.network_passphrase.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(passphrase.clone());
         Ok(passphrase)
     }
 
     /// Whether the endpoint at `idx` was unreachable at startup and has not
     /// been verified since (#713).
     fn is_unverified(&self, idx: usize) -> bool {
-        self.unverified.lock().unwrap().contains(&idx)
+        self.unverified.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&idx)
     }
 
     /// POST a parameterless JSON-RPC `method` to `url` and decode its result.
@@ -756,7 +756,7 @@ impl RpcClient {
         idx: usize,
         timeout: Option<Duration>,
     ) -> anyhow::Result<NetworkCheck> {
-        let expected = self.network_passphrase.lock().unwrap().clone();
+        let expected = self.network_passphrase.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let Some(expected) = expected else {
             return Ok(NetworkCheck::Verified);
         };
@@ -768,7 +768,7 @@ impl RpcClient {
         if actual != expected {
             anyhow::bail!("RPC failover network mismatch at {}", host_of(&url));
         }
-        self.unverified.lock().unwrap().remove(&idx);
+        self.unverified.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&idx);
         Ok(NetworkCheck::Verified)
     }
 
@@ -781,14 +781,14 @@ impl RpcClient {
         url: &str,
         cursor: i64,
     ) -> anyhow::Result<Option<i64>> {
-        let known = self.failover.lock().unwrap().known_tip[idx];
+        let known = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner).known_tip[idx];
         if known.is_some_and(|t| t >= cursor) {
             return Ok(None);
         }
         let latest: LatestLedgerResult = self.raw_rpc(url, "getLatestLedger", None).await?;
         let tip = latest.sequence;
         {
-            let mut state = self.failover.lock().unwrap();
+            let mut state = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.known_tip[idx] = Some(state.known_tip[idx].map_or(tip, |t| t.max(tip)));
         }
         Ok((tip < cursor).then_some(tip))
@@ -802,7 +802,7 @@ impl RpcClient {
     /// Record that the endpoint at `idx` exhausted its retry budget, starting
     /// its error cooldown (#723).
     fn record_endpoint_failure(&self, idx: usize) {
-        let mut state = self.failover.lock().unwrap();
+        let mut state = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let health = &mut state.endpoints[idx];
         health.last_error_at = Some(Instant::now());
         health.consecutive_failures = health.consecutive_failures.saturating_add(1);
@@ -810,7 +810,7 @@ impl RpcClient {
 
     /// Clear the error state of the endpoint at `idx` after a successful call.
     fn record_endpoint_success(&self, idx: usize) {
-        let mut state = self.failover.lock().unwrap();
+        let mut state = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.endpoints[idx] = EndpointHealth::default();
     }
 
@@ -825,7 +825,7 @@ impl RpcClient {
     /// Wrap-around matters: with `RPC_URLS=A,B,C` a client on C still reaches
     /// B after B recovers, instead of being stuck on the last endpoint.
     fn next_endpoint(&self, from_idx: usize, tried: &[bool]) -> Option<usize> {
-        let mut state = self.failover.lock().unwrap();
+        let mut state = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let n = self.urls.len();
         let now = Instant::now();
         let mut oldest_cooling: Option<(usize, Instant)> = None;
@@ -880,7 +880,7 @@ impl RpcClient {
         // are on a failover endpoint and both the failover and the previous
         // probe are older than the probe interval.
         let active_tip = {
-            let mut state = self.failover.lock().unwrap();
+            let mut state = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.active_idx == 0 {
                 return;
             }
@@ -899,7 +899,7 @@ impl RpcClient {
 
         match self.probe_primary(active_tip).await {
             Ok(()) => {
-                let mut state = self.failover.lock().unwrap();
+                let mut state = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if state.active_idx != 0 {
                     tracing::info!(
                         endpoint = %host_of(&self.urls[0]),
@@ -1008,7 +1008,7 @@ impl RpcClient {
         // Try each endpoint at most once per call: the active one first, then
         // every other endpoint in round-robin order (#723).
         let mut tried = vec![false; self.urls.len()];
-        let mut url_idx = self.failover.lock().unwrap().active_idx;
+        let mut url_idx = self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner).active_idx;
 
         loop {
             tried[url_idx] = true;
@@ -1020,12 +1020,12 @@ impl RpcClient {
             // endpoint is skipped; a wrong network is a hard error.
             let mut attempts = MAX_ATTEMPTS_PER_URL;
             let needs_network_check = self.is_unverified(url_idx)
-                || (url_idx != 0 && !self.failover.lock().unwrap().network_verified[url_idx]);
+                || (url_idx != 0 && !self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner).network_verified[url_idx]);
             if needs_network_check {
                 match self.check_endpoint_network(url_idx, None).await? {
                     NetworkCheck::Verified => {
                         // Checked once per switch, not before every call (#721).
-                        self.failover.lock().unwrap().network_verified[url_idx] = true;
+                        self.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner).network_verified[url_idx] = true;
                     }
                     NetworkCheck::Unreachable(error) => {
                         tracing::warn!(
@@ -2238,7 +2238,7 @@ mod tests {
             .await
             .expect("getEvents");
 
-        let requests = log.lock().unwrap().clone();
+        let requests = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let filters = &requests[0]["params"]["filters"];
         assert_eq!(filters[0]["topics"][0][0], "transfer");
         assert_eq!(filters[0]["topics"][0][1], "*");
@@ -2589,7 +2589,7 @@ mod tests {
             .await
             .expect("getLedgerEntries");
 
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for method in ["getHealth", "getNetwork", "getEvents", "getLedgerEntries"] {
             let req = log
                 .iter()
@@ -2704,7 +2704,7 @@ mod tests {
                 .and_then(|v| v["method"].as_str().map(str::to_owned))
                 .unwrap_or_default();
             let reply = (s.respond)(&method);
-            s.log.lock().unwrap().push(RecordedRequest {
+            s.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(RecordedRequest {
                 method,
                 body,
                 headers,
@@ -2836,7 +2836,7 @@ mod tests {
         assert_eq!(out[2].as_ref().map(|e| e.last_modified_ledger), Some(22));
 
         // Only the two valid IDs reach the RPC.
-        let log = log.lock().unwrap();
+        let log = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert_eq!(log.len(), 1);
         let sent: serde_json::Value = serde_json::from_str(&log[0].body).unwrap();
         assert_eq!(sent["params"]["keys"].as_array().unwrap().len(), 2);
@@ -2887,7 +2887,7 @@ mod tests {
         async fn handler(State(s): State<S>, body: String) -> axum::response::Response {
             let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
             let method = v["method"].as_str().unwrap_or("").to_string();
-            s.log.lock().unwrap().push(method.clone());
+            s.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(method.clone());
             let (status, payload) = (s.respond)(&method);
             axum::response::Response::builder()
                 .status(status)
@@ -2937,12 +2937,12 @@ mod tests {
     /// Pin the network passphrase directly, as `validate_network_passphrases`
     /// would at startup, without calling a primary that these tests break on purpose.
     fn pin_passphrase(client: &RpcClient) {
-        *client.network_passphrase.lock().unwrap() = Some(PASSPHRASE.to_string());
+        *client.network_passphrase.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(PASSPHRASE.to_string());
     }
 
     /// Put the client on failover endpoint `idx`, as if it failed over at `failed_over_at`.
     fn force_failover_state(client: &RpcClient, idx: usize, failed_over_at: Instant) {
-        let mut st = client.failover.lock().unwrap();
+        let mut st = client.failover.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         st.active_idx = idx;
         st.last_failover_at = Some(failed_over_at);
         st.last_probe_at = None;
@@ -3175,13 +3175,13 @@ mod tests {
             let req: serde_json::Value = serde_json::from_slice(&body).expect("json-rpc request");
             let method = req["method"].as_str().unwrap_or_default().to_string();
             let nth = {
-                let mut counts = s.counts.lock().unwrap();
+                let mut counts = s.counts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 let entry = counts.entry(method.clone()).or_insert(0);
                 let nth = *entry;
                 *entry += 1;
                 nth
             };
-            s.log.lock().unwrap().push(req.clone());
+            s.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(req.clone());
             let (status, text) = (s.respond)(&method, nth, &req);
             axum::response::Response::builder()
                 .status(status)
@@ -3353,7 +3353,7 @@ mod tests {
             .await
             .unwrap();
 
-        let requests = log.lock().unwrap().clone();
+        let requests = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         let first = &requests[0]["params"];
         assert_eq!(first["startLedger"], 10);
         assert_eq!(first["endLedger"], 21, "first page is bounded at the tip");
