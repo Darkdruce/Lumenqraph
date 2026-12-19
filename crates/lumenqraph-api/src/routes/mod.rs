@@ -17,6 +17,9 @@ pub mod swaps;
 pub mod transfers;
 pub mod webhooks;
 
+#[cfg(test)]
+mod test_support;
+
 use async_graphql::http::GraphiQLSource;
 use async_graphql_axum::{GraphQLRequest, GraphQLResponse};
 use axum::extract::{Request, State};

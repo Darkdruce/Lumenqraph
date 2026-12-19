@@ -473,7 +473,7 @@ jobs:
           fi
       - name: Check package metadata
         working-directory: sdk/python
-        run: twine check dist/*
+        run: twine check --strict dist/*
 
   # Lint, type-check and test the Python SDK across supported interpreters.
   python-sdk-test:

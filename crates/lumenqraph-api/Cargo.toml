@@ -49,6 +49,7 @@ stellar-xdr.workspace = true
 
 [dev-dependencies]
 stellar-strkey.workspace = true
+proptest = "1"
 tower.workspace = true
 criterion.workspace = true
 

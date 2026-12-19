@@ -8,6 +8,11 @@
     "url": "https://github.com/Lumen-Scribe/Lumenqraph",
     "directory": "sdk/typescript"
   },
+  "homepage": "https://github.com/Lumen-Scribe/Lumenqraph/tree/main/sdk/typescript#readme",
+  "bugs": {
+    "url": "https://github.com/Lumen-Scribe/Lumenqraph/issues"
+  },
+  "author": "Lumenqraph contributors",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -41,7 +46,11 @@
     "stellar",
     "soroban",
     "indexer",
+    "smart-contracts",
+    "blockchain",
+    "events",
     "graphql",
+    "sdk",
     "lumenqraph"
   ],
   "devDependencies": {

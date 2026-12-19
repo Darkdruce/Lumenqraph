@@ -24,6 +24,16 @@ Breaking changes will be documented in the changelog with migration guidance whe
 
 ### Added
 
+- Tests for the API's pagination and list endpoints: table-driven and
+  property tests for `pagination.rs` cursors, offsets and deprecation headers
+  (#859); parser, validation and database-backed aggregation tests for
+  `GET /contracts/:id/stats`, including regressions for #572 and #573 (#858);
+  and at least five database-backed handler tests each for the `transfers`,
+  `swaps`, `nfts` and `liquidity` endpoints, sharing one fixture module (#860).
+- Python package metadata for PyPI: keywords, documentation, source, issues and
+  changelog URLs, an explicit Markdown readme content type and `license-files`;
+  CI now runs `twine check --strict`. The TypeScript package gains `homepage`,
+  `bugs` and more keywords (#857).
 - Pre-commit hooks (#795): the repo now ships a `.pre-commit-config.yaml` so
   formatting, lint and drift failures are caught locally. Fast checks
   (`cargo fmt --check`, shellcheck, actionlint, YAML/TOML sanity, a
@@ -48,6 +58,14 @@ Breaking changes will be documented in the changelog with migration guidance whe
 
 ### Fixed
 
+- The `transfers`, `swaps`, `nfts` and `liquidity` endpoints dropped the
+  `Deprecation` and `Warning` headers on offset-paginated responses, because
+  they wrapped the `Page` envelope in `Json` (#859, #860).
+- `GET /contracts/:id/stats` panicked on an overflowing `window` such as
+  `9223372036854775807m` or `100000000w`; it now returns 400. With
+  `group_by=event_name`, buckets came back in random order; they are now
+  newest-first like ungrouped responses, with ledger buckets ordered
+  numerically (#858).
 - Indexer `/health` returned HTTP 200 even when degraded, so Docker
   `HEALTHCHECK`, Kubernetes probes and Fly checks could not detect a stuck
   poller; it now returns 503 when the cursor has not advanced for
