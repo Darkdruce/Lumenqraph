@@ -1,18 +1,38 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+# 77+ for PEP 639 `license` expressions and `license-files`.
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "lumenqraph"
 version = "0.1.0"
-description = "Python SDK for Lumenqraph"
-readme = "README.md"
+description = "Typed Python client for the Lumenqraph Soroban smart-contract event indexer (REST + GraphQL)."
+readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.10"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [
-    { name = "LumenQraph" },
+    { name = "Lumenqraph contributors" },
 ]
+maintainers = [
+    { name = "Lumen-Scribe" },
+]
+keywords = [
+    "stellar",
+    "soroban",
+    "indexer",
+    "smart-contracts",
+    "blockchain",
+    "events",
+    "graphql",
+    "sdk",
+]
+# No `License ::` classifier: PEP 639 replaces it with the `license` expression,
+# and setuptools rejects metadata that carries both.
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
@@ -21,7 +41,6 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Typing :: Typed",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 ]
 # HTTP uses only the standard library; pydantic backs the generated models.
@@ -45,7 +64,11 @@ codegen = [
 
 [project.urls]
 Homepage = "https://github.com/Lumen-Scribe/Lumenqraph"
+Documentation = "https://github.com/Lumen-Scribe/Lumenqraph/blob/main/sdk/python/README.md"
 Repository = "https://github.com/Lumen-Scribe/Lumenqraph"
+Source = "https://github.com/Lumen-Scribe/Lumenqraph/tree/main/sdk/python"
+Issues = "https://github.com/Lumen-Scribe/Lumenqraph/issues"
+Changelog = "https://github.com/Lumen-Scribe/Lumenqraph/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 packages = ["lumenqraph"]

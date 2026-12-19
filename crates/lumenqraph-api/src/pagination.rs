@@ -246,3 +246,381 @@ pub fn respond<B: Serialize>(body: B, offset_deprecated: bool) -> Response {
     }
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use base64::engine::general_purpose::URL_SAFE;
+    use proptest::prelude::*;
+    use serde_json::Value;
+
+    use super::*;
+    use crate::error::ErrorCode;
+
+    /// Assert `err` is a 400 `bad_request` whose message contains `needle`.
+    fn assert_bad_request(err: ApiError, needle: &str) {
+        match err {
+            ApiError::Status(status, code, msg) => {
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(code, ErrorCode::BadRequest);
+                assert!(msg.contains(needle), "message `{msg}` lacks `{needle}`");
+            }
+            other => panic!("expected a 400 bad_request, got {other:?}"),
+        }
+    }
+
+    async fn body_json(response: Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    // ---- encode / decode -------------------------------------------------
+
+    #[test]
+    fn encode_cursor_is_url_safe_and_unpadded() {
+        // Payloads whose standard encoding would need `+`, `/` or `=` padding.
+        for (ledger, id) in [(1, "?>?"), (123, "ÿÿÿ"), (9_999_999, "a~b~c")] {
+            let cursor = encode_cursor(ledger, id);
+            assert!(
+                cursor
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "cursor `{cursor}` is not URL-safe"
+            );
+        }
+    }
+
+    #[test]
+    fn decode_cursor_round_trips_table() {
+        let cases: &[(i64, &str)] = &[
+            (0, ""),
+            (1, "abc"),
+            (123, "0000123-0000000001"),
+            (i64::MAX, "max"),
+            (i64::MIN, "min"),
+            (-42, "negative-ledger"),
+            (7, "a|b"),
+            (7, "|leading|and|trailing|"),
+            (7, "ünïcødé ✓"),
+            (7, "with spaces and = + / signs"),
+        ];
+        for &(ledger, id) in cases {
+            let encoded = encode_cursor(ledger, id);
+            assert_eq!(
+                decode_cursor(Some(&encoded)),
+                Ok(Some((ledger, id.to_string()))),
+                "round trip of ({ledger}, {id:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn decode_cursor_none_means_first_page() {
+        assert_eq!(decode_cursor(None), Ok(None));
+        assert_eq!(decode_contract_cursor(None), Ok(None));
+    }
+
+    #[test]
+    fn decode_cursor_splits_on_first_pipe_only() {
+        // The ledger can never contain `|`, so everything after the first one
+        // belongs to the event id.
+        let raw = URL_SAFE_NO_PAD.encode("10|evt|with|pipes");
+        assert_eq!(
+            decode_cursor(Some(&raw)),
+            Ok(Some((10, "evt|with|pipes".to_string())))
+        );
+    }
+
+    #[test]
+    fn decode_cursor_accepts_legacy_standard_base64() {
+        // Cursors issued before the URL-safe switch used the padded standard
+        // alphabet. Pick payloads whose standard encoding has `+`, `/` or `=`
+        // so that only the fallback can decode them.
+        for (ledger, id) in [(1_i64, "?>?"), (2, "ÿÿ"), (3, "ab"), (4, "x~y")] {
+            let payload = format!("{ledger}|{id}");
+            let legacy = STANDARD.encode(payload.as_bytes());
+            assert!(
+                legacy.contains(|c| matches!(c, '+' | '/' | '=')),
+                "test payload `{payload}` must exercise the legacy alphabet, got `{legacy}`"
+            );
+            assert_eq!(
+                decode_cursor(Some(&legacy)),
+                Ok(Some((ledger, id.to_string()))),
+                "legacy cursor `{legacy}`"
+            );
+        }
+    }
+
+    #[test]
+    fn decode_cursor_rejects_malformed_input() {
+        let non_utf8 = URL_SAFE_NO_PAD.encode([0xff, 0xfe, b'|', b'x']);
+        let missing_separator = URL_SAFE_NO_PAD.encode("12345");
+        let non_numeric_ledger = URL_SAFE_NO_PAD.encode("abc|evt");
+        let empty_ledger = URL_SAFE_NO_PAD.encode("|evt");
+        let float_ledger = URL_SAFE_NO_PAD.encode("1.5|evt");
+        let padded_ledger = URL_SAFE_NO_PAD.encode(" 1|evt");
+        let overflow_ledger = URL_SAFE_NO_PAD.encode("99999999999999999999|evt");
+        // Padded URL-safe is neither unpadded URL-safe nor standard base64.
+        let padded_url_safe = URL_SAFE.encode("1|>>?");
+
+        let cases: &[(&str, &str)] = &[
+            ("", "empty"),
+            ("!!!!", "non-base64 characters"),
+            ("a", "impossible base64 length"),
+            ("MTIz fGFi", "embedded space"),
+            (&non_utf8, "non-UTF-8 payload"),
+            (&missing_separator, "missing separator"),
+            (&non_numeric_ledger, "non-numeric ledger"),
+            (&empty_ledger, "empty ledger"),
+            (&float_ledger, "fractional ledger"),
+            (&padded_ledger, "whitespace in ledger"),
+            (&overflow_ledger, "ledger overflows i64"),
+            (&padded_url_safe, "padded URL-safe alphabet"),
+        ];
+        for &(raw, why) in cases {
+            assert_eq!(
+                decode_cursor(Some(raw)),
+                Err("invalid cursor"),
+                "{why}: `{raw}` must be rejected, not treated as page one (#24)"
+            );
+        }
+    }
+
+    #[test]
+    fn contract_cursor_shares_the_event_cursor_format() {
+        let encoded = encode_contract_cursor(55, "CABC");
+        assert_eq!(encoded, encode_cursor(55, "CABC"));
+        assert_eq!(
+            decode_contract_cursor(Some(&encoded)),
+            Ok(Some((55, "CABC".to_string())))
+        );
+        assert_eq!(decode_contract_cursor(Some("!!")), Err("invalid cursor"));
+    }
+
+    // ---- Cursor implementations -----------------------------------------
+
+    #[test]
+    fn ledger_cursor_round_trips_and_rejects_garbage() {
+        let cursor = LedgerCursor::new(77, "evt|77");
+        assert_eq!(LedgerCursor::decode(&cursor.encode()), Ok(cursor));
+        assert_eq!(LedgerCursor::decode(""), Err("invalid cursor"));
+        assert_eq!(LedgerCursor::decode("!!"), Err("invalid cursor"));
+    }
+
+    #[test]
+    fn id_cursor_round_trips_and_rejects_garbage() {
+        for id in [0, 1, -1, i64::MAX, i64::MIN] {
+            assert_eq!(IdCursor::decode(&IdCursor(id).encode()), Ok(IdCursor(id)));
+        }
+        let legacy = STANDARD.encode("12345678");
+        assert_eq!(IdCursor::decode(&legacy), Ok(IdCursor(12_345_678)));
+        assert_eq!(IdCursor::decode(""), Err("invalid cursor"));
+        assert_eq!(
+            IdCursor::decode(&URL_SAFE_NO_PAD.encode("12|x")),
+            Err("invalid cursor")
+        );
+        assert_eq!(
+            IdCursor::decode(&URL_SAFE_NO_PAD.encode("abc")),
+            Err("invalid cursor")
+        );
+    }
+
+    // ---- PageRequest ------------------------------------------------------
+
+    fn ledger_page(
+        limit: i64,
+        offset: i64,
+        after: Option<&str>,
+    ) -> Result<PageRequest<LedgerCursor>, ApiError> {
+        PageRequest::parse(limit, 100, offset, after)
+    }
+
+    fn id_page(limit: i64, offset: i64) -> PageRequest<IdCursor> {
+        PageRequest::parse(limit, 100, offset, None).unwrap()
+    }
+
+    fn header<'a>(response: &'a Response, name: &str) -> Option<&'a str> {
+        response.headers().get(name).and_then(|v| v.to_str().ok())
+    }
+
+    #[test]
+    fn page_request_clamps_limit() {
+        for (limit, expected) in [
+            (-5, 1),
+            (0, 1),
+            (1, 1),
+            (50, 50),
+            (100, 100),
+            (101, 100),
+            (i64::MAX, 100),
+        ] {
+            let page = ledger_page(limit, 0, None).unwrap();
+            assert_eq!(page.limit, expected, "limit={limit}");
+            assert_eq!(page.fetch_limit(), expected + 1);
+        }
+    }
+
+    #[test]
+    fn page_request_offset_handling() {
+        let page = ledger_page(10, -3, None).unwrap();
+        assert_eq!(page.offset, 0, "negative offsets are treated as 0");
+        assert!(!page.uses_offset());
+
+        let page = ledger_page(10, 0, None).unwrap();
+        assert!(!page.uses_offset(), "offset=0 is not offset pagination");
+
+        let page = ledger_page(10, 20, None).unwrap();
+        assert_eq!(page.offset, 20);
+        assert!(page.uses_offset());
+
+        let page = ledger_page(10, MAX_OFFSET, None).unwrap();
+        assert_eq!(page.offset, MAX_OFFSET, "the cap itself is still served");
+    }
+
+    #[test]
+    fn page_request_rejects_offset_above_cap() {
+        for offset in [MAX_OFFSET + 1, i64::MAX] {
+            let err = ledger_page(10, offset, None).unwrap_err();
+            assert_bad_request(err, "offset pagination is limited");
+
+            let response = ledger_page(10, offset, None).unwrap_err().into_response();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+    }
+
+    #[test]
+    fn page_request_cursor_overrides_offset() {
+        let after = encode_cursor(9, "evt");
+        let page = ledger_page(10, MAX_OFFSET * 10, Some(&after)).unwrap();
+        assert_eq!(page.offset, 0, "offset is ignored once a cursor is given");
+        assert_eq!(page.after, Some(LedgerCursor::new(9, "evt")));
+        assert!(!page.uses_offset());
+    }
+
+    #[test]
+    fn page_request_rejects_malformed_cursor() {
+        for raw in ["", "!!!", "a"] {
+            let err = ledger_page(10, 0, Some(raw)).unwrap_err();
+            assert_bad_request(err, "invalid cursor");
+        }
+        let err = PageRequest::<IdCursor>::parse(10, 100, 0, Some("!!!"));
+        assert_bad_request(err.unwrap_err(), "invalid cursor");
+    }
+
+    #[test]
+    fn finish_trims_sentinel_row_and_sets_cursor() {
+        let out = id_page(2, 0).finish(vec![30_i64, 20, 10], |r| IdCursor(*r));
+        assert_eq!(out.data, vec![30, 20]);
+        assert!(out.has_more);
+        assert_eq!(out.next_cursor, Some(IdCursor(20).encode()));
+        assert!(!out.offset_deprecated);
+    }
+
+    #[test]
+    fn finish_last_page_has_no_cursor() {
+        let page = id_page(2, 0);
+        for rows in [vec![], vec![1_i64], vec![2, 1]] {
+            let len = rows.len();
+            let out = page.finish(rows, |r| IdCursor(*r));
+            assert_eq!(out.data.len(), len);
+            assert!(!out.has_more);
+            assert_eq!(out.next_cursor, None);
+        }
+    }
+
+    #[test]
+    fn finish_flags_offset_requests() {
+        let out = id_page(2, 4).finish(vec![1_i64], |r| IdCursor(*r));
+        assert!(out.offset_deprecated);
+    }
+
+    // ---- Page / respond ---------------------------------------------------
+
+    #[tokio::test]
+    async fn page_response_has_envelope_without_internal_flag() {
+        let page = Page {
+            data: vec![1, 2],
+            has_more: true,
+            next_cursor: Some("abc".to_string()),
+            offset_deprecated: false,
+        };
+        let response = page.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(header(&response, "deprecation"), None);
+        assert_eq!(header(&response, "warning"), None);
+        let body = body_json(response).await;
+        assert_eq!(
+            body,
+            serde_json::json!({ "data": [1, 2], "has_more": true, "next_cursor": "abc" })
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_page_serializes_null_cursor() {
+        let page: Page<i32> = Page {
+            data: vec![],
+            has_more: false,
+            next_cursor: None,
+            offset_deprecated: false,
+        };
+        let body = body_json(page.into_response()).await;
+        assert_eq!(
+            body,
+            serde_json::json!({ "data": [], "has_more": false, "next_cursor": null })
+        );
+    }
+
+    #[test]
+    fn offset_page_response_carries_deprecation_headers() {
+        let page = id_page(10, 5).finish(vec![1_i64], |r| IdCursor(*r));
+        let response = page.into_response();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(header(&response, "deprecation"), Some("true"));
+        let warning = header(&response, "warning").expect("Warning header");
+        assert!(warning.starts_with("299 "), "warning `{warning}`");
+        assert!(warning.contains("after"), "warning `{warning}`");
+    }
+
+    #[test]
+    fn respond_adds_headers_only_when_deprecated() {
+        let plain = respond(serde_json::json!({ "x": 1 }), false);
+        assert_eq!(header(&plain, "deprecation"), None);
+        assert_eq!(header(&plain, "warning"), None);
+
+        let deprecated = respond(serde_json::json!({ "x": 1 }), true);
+        assert_eq!(header(&deprecated, "deprecation"), Some("true"));
+        assert!(header(&deprecated, "warning").is_some());
+    }
+
+    #[test]
+    fn deprecation_warning_is_a_valid_header_value() {
+        assert!(HeaderValue::from_str(OFFSET_DEPRECATION_WARNING).is_ok());
+    }
+
+    // ---- properties ---------------------------------------------------------
+
+    proptest! {
+        #[test]
+        fn prop_ledger_cursor_round_trips(ledger in any::<i64>(), id in any::<String>()) {
+            let encoded = encode_cursor(ledger, &id);
+            prop_assert_eq!(decode_cursor(Some(&encoded)), Ok(Some((ledger, id.clone()))));
+            prop_assert_eq!(
+                LedgerCursor::decode(&LedgerCursor::new(ledger, &id).encode()),
+                Ok(LedgerCursor::new(ledger, &id))
+            );
+        }
+
+        #[test]
+        fn prop_id_cursor_round_trips(id in any::<i64>()) {
+            prop_assert_eq!(IdCursor::decode(&IdCursor(id).encode()), Ok(IdCursor(id)));
+        }
+
+        #[test]
+        fn prop_decode_never_panics(raw in any::<String>()) {
+            let _ = decode_cursor(Some(&raw));
+            let _ = IdCursor::decode(&raw);
+        }
+    }
+}

@@ -28,11 +28,9 @@ use crate::state::AppState;
 /// Build a weak ETag value from an arbitrary string (e.g. wasm hash or version
 /// composite). Returns a string like `W/"<hex>"`.
 fn generate_etag(source: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    source.hash(&mut hasher);
-    let h = hasher.finish();
-    format!("W/\"{h:016x}\"")
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(source.as_bytes());
+    format!("W/\"{}\"", hex::encode(digest))
 }
 
 /// Return `true` when the client's `If-None-Match` header matches the etag,
@@ -40,7 +38,7 @@ fn generate_etag(source: &str) -> String {
 fn check_if_none_match(headers: &HeaderMap, etag: &str) -> bool {
     if let Some(inm) = headers.get(header::IF_NONE_MATCH) {
         if let Ok(s) = inm.to_str() {
-            return s == etag || s == "*";
+            return s.split(',').map(str::trim).any(|candidate| candidate == etag || candidate == "*");
         }
     }
     false

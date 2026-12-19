@@ -81,7 +81,7 @@ impl TemplateMatchTracker {
         if count == 0 {
             return;
         }
-        let mut matches = self.matches.lock().unwrap();
+        let mut matches = self.matches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *matches.entry(label.to_string()).or_insert(0) += count;
     }
 
@@ -98,14 +98,14 @@ impl TemplateMatchTracker {
     /// Advance the cycle counter and return the labels that have never matched
     /// and have not been warned about yet. Each label is returned at most once.
     pub fn finish_cycle(&self, labels: &[String]) -> Vec<String> {
-        let mut cycles = self.cycles.lock().unwrap();
+        let mut cycles = self.cycles.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *cycles += 1;
         let cycle = *cycles;
         if cycle < TEMPLATE_UNMATCHED_WARN_CYCLES {
             return Vec::new();
         }
-        let matches = self.matches.lock().unwrap();
-        let mut warned = self.warned.lock().unwrap();
+        let matches = self.matches.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut warned = self.warned.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         labels
             .iter()
             .filter(|label| matches.get(*label).copied().unwrap_or(0) == 0)

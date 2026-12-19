@@ -42,11 +42,11 @@
   <div class="grid">
     <aside class="panel">
       <h2>Indexed contracts</h2>
-      <ul class="clist" id="clist"><li class="muted" style="cursor:default">Loading…</li></ul>
+      <ul class="clist" id="clist" aria-label="Indexed contracts"><li class="muted" style="cursor:default">Loading…</li></ul>
     </aside>
 
     <main class="panel">
-      <div class="tabs" id="tabs">
+      <div class="tabs" id="tabs" role="tablist" aria-label="Contract details">
         <button data-tab="events" class="active">Events</button>
         <button data-tab="transfers">Transfers</button>
         <button data-tab="state">State</button>
@@ -71,7 +71,7 @@
     </main>
   </div>
 </div>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- External script satisfies Content-Security-Policy: script-src 'self'
      served by the API.  Do NOT move this back to an inline <script> block. -->
