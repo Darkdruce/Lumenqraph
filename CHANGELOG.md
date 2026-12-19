@@ -24,6 +24,19 @@ Breaking changes will be documented in the changelog with migration guidance whe
 
 ### Added
 
+- Explorer browsing (#849): event filters (name, ledger range, time range),
+  a state-snapshot picker, "Show more keys" on Holders, and a search box for
+  contract IDs, transaction hashes and event IDs. The view is kept in the URL
+  hash so links can be shared, and Back/Forward work.
+- Explorer polling (#850): no requests from hidden tabs, exponential backoff
+  after three consecutive failures, `Retry-After` honoured, and one banner
+  instead of a toast per failed poll. An unchanged contract list is no longer
+  re-rendered, so scroll position is kept.
+- Explorer tests (#852): Playwright specs stub every API endpoint and check
+  rendered data, tab switching, 401/429/500 handling, empty states, hostile
+  strings rendered as text, polling, filters and search. The suite is served
+  by `explorer/scripts/serve.mjs` with the API's CSP, so CSP violations fail it.
+
 - Pre-commit hooks (#795): the repo now ships a `.pre-commit-config.yaml` so
   formatting, lint and drift failures are caught locally. Fast checks
   (`cargo fmt --check`, shellcheck, actionlint, YAML/TOML sanity, a
@@ -47,6 +60,15 @@ Breaking changes will be documented in the changelog with migration guidance whe
   a `LumenqraphIndexerStalled` alert clause on it (#757).
 
 ### Fixed
+
+- Explorer Holders tab (#851): keys were cut to 28 characters of JSON, so
+  balances for different holders looked identical. Keys are now rendered in
+  full with shortened, linked addresses, a tooltip and Copy button with the
+  full key, and the ledger-key hash.
+- Explorer links that used inline `onclick` handlers ("show current" on the
+  Interface tab, "interface" on the Upgrades timeline) were blocked by the
+  API's `script-src 'self'` CSP; they now use delegated listeners. `esc()` now
+  escapes quotes too, so API values are safe inside attributes.
 
 - Indexer `/health` returned HTTP 200 even when degraded, so Docker
   `HEALTHCHECK`, Kubernetes probes and Fly checks could not detect a stuck

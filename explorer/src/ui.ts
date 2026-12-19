@@ -1,5 +1,5 @@
 import { getBase } from './api';
-import type { Contract, EventRecord, Transfer, ContractFunction, ContractEvent, ContractStruct, ContractUnion, ContractEnum, VersionInfo, VersionDiff, DiffSection } from './types';
+import type { Contract, EventRecord, EventFilters, DataEntry, Transfer, ContractFunction, ContractEvent, ContractStruct, ContractUnion, ContractEnum, VersionInfo, VersionDiff, DiffSection } from './types';
 
 function $<T extends HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -15,11 +15,14 @@ function fmtDate(s: string | undefined): string {
   return isNaN(d.getTime()) ? esc(s) : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
+const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Escape text for HTML element content and for quoted attribute values. */
 export function esc(s: unknown): string {
-  return String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c as '&'|'<'|'>']));
+  return String(s).replace(/[&<>"']/g, c => ESCAPES[c]);
 }
 
-function short(s: string, n = 12): string {
+export function short(s: string, n = 12): string {
   return s.length > n * 2 ? s.slice(0, n) + '…' + s.slice(-n) : s;
 }
 
@@ -32,7 +35,7 @@ function cell(v: unknown): string {
 const seNet = (): string => ($<HTMLSelectElement>('senet')).value;
 const seUrl = (type: string, val: string): string => `https://stellar.expert/explorer/${seNet()}/${type}/${encodeURIComponent(val)}`;
 
-function seLink(type: string, val: string | null, n = 8): string {
+export function seLink(type: string, val: string | null, n = 8): string {
   if (!val) return '<span class="muted">—</span>';
   return `<a class="ext" href="${seUrl(type, val)}" target="_blank" rel="noopener" title="${esc(val)}"><code>${esc(short(val, n))}</code> ↗</a>`;
 }
@@ -79,29 +82,50 @@ export function updateNetworkLinks(network: string | undefined): void {
   }
 }
 
+// What the contract list last rendered. Polling calls updateContractList every
+// 30 seconds; when nothing changed the DOM is left alone, so scroll position
+// and focus survive (#850).
+let lastContractList = '';
+
+/**
+ * Render the contract list. Clicks are handled by one delegate on #clist in
+ * main.ts: `li[data-cid]` selects a contract and `li.more` loads the next page.
+ */
 export function updateContractList(contracts: Contract[], selected: string | null, hasMore = false): void {
   const ul = $<HTMLUListElement>('clist');
-  if (!contracts.length) {
-    ul.innerHTML = '<li class="muted" style="cursor:default">No contracts indexed yet.</li>';
-    return;
+  const sig = JSON.stringify([seNet(), contracts, hasMore]);
+  if (sig !== lastContractList) {
+    lastContractList = sig;
+    const scroll = ul.scrollTop;
+    if (!contracts.length) {
+      ul.innerHTML = '<li class="muted" style="cursor:default">No contracts indexed yet.</li>';
+    } else {
+      ul.innerHTML = contracts.map(c => `<li data-cid="${esc(c.contract_id)}" tabindex="0">
+        <div class="cid">${esc(short(c.contract_id, 10))}
+          <a class="ext" href="${seUrl('contract', c.contract_id)}" target="_blank" rel="noopener" title="View on Stellar.Expert">↗</a></div>
+        <div class="meta">${fmt(c.event_count)} events · ledgers ${fmt(c.first_seen_ledger)}–${fmt(c.last_seen_ledger)}</div>
+      </li>`).join('') + (hasMore ? '<li class="more" tabindex="0">Load more contracts</li>' : '');
+    }
+    ul.scrollTop = scroll;
   }
-  ul.innerHTML = '';
-  for (const c of contracts) {
-    const li = document.createElement('li');
-    li.className = c.contract_id === selected ? 'active' : '';
-    const cid = c.contract_id;
-    li.innerHTML = `<div class="cid">${esc(short(cid, 10))}
-        <a class="ext" href="${seUrl('contract', cid)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="View on Stellar.Expert">↗</a></div>
-      <div class="meta">${fmt(c.event_count)} events · ledgers ${fmt(c.first_seen_ledger)}–${fmt(c.last_seen_ledger)}</div>`;
-    li.onclick = () => window.dispatchEvent(new CustomEvent('selectContract', { detail: { cid } }));
-    ul.appendChild(li);
+  markActiveContract(selected);
+}
+
+export function markActiveContract(cid: string | null): void {
+  for (const li of document.querySelectorAll<HTMLElement>('#clist li[data-cid]')) {
+    li.classList.toggle('active', li.dataset.cid === cid);
   }
-  if (hasMore) {
-    const more = document.createElement('li');
-    more.className = 'more';
-    more.textContent = 'Load more contracts';
-    more.onclick = () => window.dispatchEvent(new CustomEvent('loadMoreContracts'));
-    ul.appendChild(more);
+}
+
+/** Show or hide the persistent API-problem banner that replaces repeated toasts (#850). */
+export function setBanner(msg: string | null): void {
+  const b = $<HTMLElement>('apiBanner');
+  if (msg === null) {
+    b.hidden = true;
+    b.textContent = '';
+  } else {
+    b.textContent = msg;
+    b.hidden = false;
   }
 }
 
@@ -114,6 +138,14 @@ export function setDetailTitle(cid: string): void {
   $<HTMLElement>('detailTitle').innerHTML = `Contract <a class="ext" href="${seUrl('contract', cid)}" target="_blank" rel="noopener"><code>${esc(cid)}</code> ↗</a>`;
 }
 
+export function setTxTitle(hash: string): void {
+  $<HTMLElement>('detailTitle').innerHTML = `Transaction <a class="ext" href="${seUrl('tx', hash)}" target="_blank" rel="noopener"><code>${esc(hash)}</code> ↗</a>`;
+}
+
+export function setEventTitle(id: string): void {
+  $<HTMLElement>('detailTitle').innerHTML = `Event <code>${esc(id)}</code>`;
+}
+
 export function table(rows: Array<Record<string, unknown>>, cols: Array<{ label: string; key?: string; render?: (r: Record<string, unknown>) => string }>): string {
   if (!rows || !rows.length) return '<div class="empty">Nothing here yet.</div>';
   let h = '<table><thead><tr>' + cols.map(c => `<th>${c.label}</th>`).join('') + '</tr></thead><tbody>';
@@ -123,10 +155,26 @@ export function table(rows: Array<Record<string, unknown>>, cols: Array<{ label:
   return h + '</tbody></table>';
 }
 
-export function renderEventsTable(rows: EventRecord[]): string {
-  return table(rows, [
+/** In-app link to a hash route, e.g. `#event=<id>`. Handled by the hashchange listener in main.ts. */
+function routeLink(key: string, val: string, label: string): string {
+  return `<a href="#${key}=${encodeURIComponent(val)}">${label}</a>`;
+}
+
+export function renderEventsTable(rows: EventRecord[], withContract = false): string {
+  const cols: Array<{ label: string; key?: string; render?: (r: Record<string, unknown>) => string }> = [
     { label: 'Ledger', key: 'ledger' },
-    { label: 'Event', render: r => `<span class="pill">${esc(r.event_name ?? r.event_type)}</span>` },
+  ];
+  if (withContract) {
+    cols.push({ label: 'Contract', render: r => r.contract_id
+      ? routeLink('contract', String(r.contract_id), `<code>${esc(short(String(r.contract_id), 6))}</code>`)
+      : '<span class="muted">—</span>' });
+  }
+  return table(rows, [
+    ...cols,
+    { label: 'Event', render: r => {
+      const pill = `<span class="pill">${esc(r.event_name ?? r.event_type)}</span>`;
+      return r.event_id ? routeLink('event', String(r.event_id), pill) : pill;
+    } },
     { label: 'Typed / decoded', render: r => `<code>${esc(JSON.stringify(r.enriched ?? r.decoded_value))}</code>` },
     { label: 'Tx', render: r => seLink('tx', r.tx_hash) },
   ]);
@@ -193,12 +241,12 @@ export function renderInterface(iface: Record<string, unknown>, version?: number
   const tys = typeRows(i)
     .map(([name, sig]) => `<tr><td><code>${esc(name)}</code></td><td><code>${esc(sig)}</code></td></tr>`).join('');
 
-  const sdkHref = `${getBase()}/contracts/${cid}/sdk?lang=ts${version ? `&version=${version}` : ''}`;
-  const sdkLink = `<a href="${sdkHref}" download="${esc(cid!)}${version ? `.v${version}` : ''}.ts" title="Typed, zero-dependency client generated from this interface">TypeScript client ⬇</a>`;
+  const sdkHref = `${getBase()}/contracts/${encodeURIComponent(cid ?? '')}/sdk?lang=ts${version ? `&version=${version}` : ''}`;
+  const sdkLink = `<a href="${esc(sdkHref)}" download="${esc(cid ?? '')}${version ? `.v${version}` : ''}.ts" title="Typed, zero-dependency client generated from this interface">TypeScript client ⬇</a>`;
   const head = version
     ? `<div class="summary"><span>Interface at <strong>v${version}</strong></span>
          <span class="muted">·</span><span class="muted">observed ${fmtDate(iface.observed_at as string)}</span>
-         <span class="muted">·</span><a href="#" onclick="window.dispatchEvent(new CustomEvent('setTab', {detail:{tab:'interface'}}));return false;">show current</a>
+         <span class="muted">·</span><a href="#" data-action="show-current">show current</a>
          <span class="muted">·</span>${sdkLink}</div>`
     : `<div class="muted" style="padding:.4rem .6rem">${(i.functions||[]).length} functions · ${(i.events||[]).length} events · ${typeRows(i).length} types${iface.fetched_at ? ' · fetched ' + fmtDate(iface.fetched_at as string) : ''} · ${sdkLink}</div>`;
   const section = (label: string, col: string, rows: string) =>
@@ -228,7 +276,7 @@ function diffLines(diff: VersionDiff): string {
     : '<div class="tl-note">Interface unchanged — code-only upgrade.</div>';
 }
 
-export function renderVersionItem(cid: string, v: VersionInfo): string {
+export function renderVersionItem(v: VersionInfo): string {
   const isBaseline = v.version === 1;
   const dot = v.breaking ? 'crit' : isBaseline ? '' : 'good';
   const badge = v.breaking
@@ -253,14 +301,14 @@ export function renderVersionItem(cid: string, v: VersionInfo): string {
       <span class="ver">v${v.version}</span>
       ${badge}
       <span class="tl-when">${fmtDate(v.observed_at)}</span>
-      <a href="#" onclick="window.dispatchEvent(new CustomEvent('viewVersion', {detail:{cid:'${esc(cid)}',version:${v.version}}}));return false;" title="Show the full interface at this version">interface</a>
+      <a href="#" data-action="view-version" data-version="${Number(v.version)}" title="Show the full interface at this version">interface</a>
     </div>
     <div class="tl-hash" title="${esc(v.wasm_hash || '')}">wasm ${esc(short(v.wasm_hash || '—', 6))}${prev}</div>
     ${body}
   </li>`;
 }
 
-export function renderUpgrades(cid: string, versions: VersionInfo[]): string {
+export function renderUpgrades(versions: VersionInfo[]): string {
   const vs = versions || [];
   if (!vs.length) return '<div class="empty">No interface history for this contract.</div>';
 
@@ -273,5 +321,111 @@ export function renderUpgrades(cid: string, versions: VersionInfo[]): string {
        <span>${breaking ? `<span class="badge crit">${fmt(breaking)} breaking</span>` : '<span class="badge good">none breaking</span>'}</span>`;
 
   return `<div class="summary">${summary}</div>
-     <ol class="timeline">${vs.map(v => renderVersionItem(cid, v)).join('')}</ol>`;
+     <ol class="timeline">${vs.map(v => renderVersionItem(v)).join('')}</ol>`;
+}
+
+// --- Events filter bar (#849) ------------------------------------------------
+
+/** ISO timestamp -> value for <input type="datetime-local"> in local time. */
+function toLocalInput(iso: string | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * Filter form above the events table. `names` are the event names from the
+ * contract's interface, offered as suggestions; any name can still be typed.
+ * Submit and the Clear button are handled by delegates on #detail in main.ts.
+ */
+export function eventFilterBar(f: EventFilters, names: string[]): string {
+  const opts = names.map(n => `<option value="${esc(n)}"></option>`).join('');
+  return `<form id="eventFilters" class="rowbar filters" autocomplete="off">
+    <label>Event <input name="event_name" list="eventNames" size="12" placeholder="any" value="${esc(f.event_name ?? '')}" /></label>
+    <datalist id="eventNames">${opts}</datalist>
+    <label>Ledger <input name="from_ledger" type="number" min="0" step="1" placeholder="from" value="${esc(f.from_ledger ?? '')}" /></label>
+    <label>– <input name="to_ledger" type="number" min="0" step="1" placeholder="to" value="${esc(f.to_ledger ?? '')}" /></label>
+    <label>Time <input name="since" type="datetime-local" value="${esc(toLocalInput(f.since))}" /></label>
+    <label>– <input name="until" type="datetime-local" value="${esc(toLocalInput(f.until))}" /></label>
+    <button type="submit">Apply</button>
+    <button type="button" data-action="clear-filters">Clear</button>
+  </form>`;
+}
+
+// --- State history (#849) ------------------------------------------------------
+
+export function renderState(versions: Array<{ ledger: number; storage: unknown; captured_at: string }>, idx: number): string {
+  const v = versions[idx];
+  if (!v) return '<div class="empty">No state snapshots (enable STATE_INDEXING on the indexer).</div>';
+  const picker = versions.length > 1
+    ? `<label>Snapshot <select id="stateVersion">${versions.map((s, i) =>
+        `<option value="${i}"${i === idx ? ' selected' : ''}>ledger ${fmt(s.ledger)}${i === 0 ? ' (latest)' : ''}</option>`).join('')}</select></label>`
+    : '';
+  return `<div class="rowbar muted">${picker}<span>Instance storage @ ledger ${fmt(v.ledger)} · captured ${esc(v.captured_at)}</span></div>
+    <pre>${esc(JSON.stringify(v.storage, null, 2))}</pre>`;
+}
+
+// --- Holders / data keys (#851) ----------------------------------------------
+
+const STRKEY = /^[GC][A-Z2-7]{55}$/;
+
+/**
+ * Render a decoded contract value compactly. Stellar addresses get the same
+ * middle-ellipsis link as everywhere else (full value in the tooltip), so two
+ * keys that differ only in the holder address never look the same.
+ */
+function renderJson(v: unknown): string {
+  if (typeof v === 'string') {
+    if (STRKEY.test(v)) return seLink(v[0] === 'C' ? 'contract' : 'account', v, 6);
+    return esc(JSON.stringify(v));
+  }
+  if (Array.isArray(v)) return '[' + v.map(renderJson).join(', ') + ']';
+  if (v && typeof v === 'object') {
+    return '{' + Object.entries(v as Record<string, unknown>)
+      .map(([k, x]) => `${esc(JSON.stringify(k))}: ${renderJson(x)}`).join(', ') + '}';
+  }
+  return esc(JSON.stringify(v) ?? 'null');
+}
+
+function copyButton(text: string, title: string): string {
+  return `<button type="button" class="copy" data-copy="${esc(text)}" title="${esc(title)}">Copy</button>`;
+}
+
+/** Values longer than this are clamped to a few lines with an Expand toggle. */
+const CLAMP_AT = 160;
+
+export function renderHolders(rows: DataEntry[]): string {
+  return table(rows as unknown as Array<Record<string, unknown>>, [
+    { label: 'Holder / key', render: r => {
+      const e = r as unknown as DataEntry;
+      const full = JSON.stringify(e.key);
+      const hash = e.ledger_key_hash || e.key_hash;
+      return `<div class="key"><code title="${esc(full)}">${renderJson(e.key)}</code> ${copyButton(full, 'Copy the full key')}</div>`
+        + (hash ? `<div class="keyhash muted" title="${esc(hash)}">hash <code>${esc(short(hash, 6))}</code></div>` : '');
+    } },
+    { label: 'Value', render: r => {
+      const s = JSON.stringify((r as unknown as DataEntry).value) ?? 'null';
+      if (s.length <= CLAMP_AT) return `<code>${esc(s)}</code>`;
+      return `<div class="clamp"><code>${esc(s)}</code></div>
+        <button type="button" class="linkish" data-action="toggle-clamp">Expand</button> ${copyButton(s, 'Copy the full value')}`;
+    } },
+    { label: 'Ledger', key: 'ledger' },
+  ]);
+}
+
+export function moreKeysControl(show: boolean): string {
+  return show ? '<div class="loadmore"><button id="moreKeysBtn" type="button">Show more keys</button></div>' : '';
+}
+
+// --- Single event (#849) -------------------------------------------------------
+
+export function renderEvent(e: EventRecord): string {
+  const parts: string[] = [];
+  if (e.contract_id) parts.push(`contract ${routeLink('contract', e.contract_id, `<code>${esc(short(e.contract_id, 8))}</code>`)}`);
+  parts.push(`ledger ${fmt(e.ledger)}`);
+  if (e.tx_hash) parts.push(`tx ${routeLink('tx', e.tx_hash, `<code>${esc(short(e.tx_hash, 8))}</code>`)}`);
+  return `<div class="summary"><span class="pill">${esc(e.event_name ?? e.event_type)}</span>${parts.map(p => `<span>${p}</span>`).join('<span class="muted">·</span>')}</div>
+    <pre>${esc(JSON.stringify(e, null, 2))}</pre>`;
 }

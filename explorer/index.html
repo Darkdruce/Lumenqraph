@@ -27,6 +27,9 @@
     </div>
   </header>
 
+  <!-- One persistent notice while the API is failing, instead of a toast per poll (#850). -->
+  <div class="banner" id="apiBanner" role="status" hidden></div>
+
   <section class="kpis" id="kpis">
     <div class="kpi"><div class="label">Indexer</div><div class="value small"><span class="status"><span id="statusDot" class="dot"></span><span id="statusText">—</span></span></div></div>
     <div class="kpi"><div class="label">Lag (ledgers)</div><div class="value" id="kLag">—</div></div>
@@ -52,6 +55,11 @@
         <button data-tab="upgrades">Upgrades</button>
       </div>
       <div class="detail-head" id="detailHead">
+        <form class="decodebar" id="searchForm" role="search">
+          <span class="muted">Search:</span>
+          <input id="search" type="search" size="40" placeholder="contract ID, transaction hash or event ID" title="A contract ID (C…), a 64-character transaction hash, or an event ID" />
+          <button type="submit">Go</button>
+        </form>
         <div class="decodebar">
           <span class="muted">Decode any contract:</span>
           <input id="anyCid" size="40" placeholder="contract id (C…)" />

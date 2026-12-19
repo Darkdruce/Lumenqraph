@@ -20,14 +20,28 @@ At the top of the dashboard, the UI displays real-time statistics fetched from t
 ### 2. Contract Detail Tabs
 When a contract is selected, the explorer fetches data from the API's endpoints to populate six dynamic tabs:
 
-- **Events**: Lists the latest decoded events with columns for Ledger, Event Name/Type, Decoded Value, and transaction links to Stellar.Expert.
-- **Transfers**: Projects SEP-41 token transfer operations (`from`, `to`, `amount`).
-- **State**: Displays the raw JSON snapshot of the contract's instance storage (`GET /contracts/:id/state`).
-- **Holders**: Displays per-key storage snapshots (e.g., token balances) with key hash mappings (`GET /contracts/:id/data`).
+- **Events**: Lists decoded events with columns for Ledger, Event Name/Type, Decoded Value, and transaction links to Stellar.Expert. A filter bar narrows the list by event name (suggestions come from the contract's interface), ledger range and time range; **Load more** follows `next_cursor` through every page.
+- **Transfers**: Projects SEP-41 token transfer operations (`from`, `to`, `amount`), with **Load more**.
+- **State**: Displays the raw JSON snapshot of the contract's instance storage (`GET /contracts/:id/state`). A picker shows the 20 most recent snapshots.
+- **Holders**: Displays per-key storage snapshots (e.g., token balances) (`GET /contracts/:id/data`). Addresses inside keys are shortened in the middle and link to Stellar.Expert; hovering a key shows its full value, **Copy** copies it, and the shortened ledger-key hash is shown under each key. Long values are clamped with an **Expand** toggle. **Show more keys** raises the limit up to the API's maximum of 1,000.
 - **Interface**: Parses and renders the contract's callable functions, inputs, outputs, and custom data structures directly from the on-chain WASM metadata.
 - **Upgrades**: Renders a chronological timeline of contract upgrades, comparing WASM hashes and outputting a semantic diff of added, modified, or deleted functions/events.
 
-### 3. Read Simulator & View Call
+### 3. Search and Shareable Links
+The **Search** box accepts a contract ID (`C…`), a 64-character transaction hash (shows `GET /transactions/:hash/events`) or an event ID (shows `GET /events/:id`). The current view is kept in the URL hash, so a link opens the same contract, tab, filters or search result, and Back/Forward move between views:
+
+| URL hash | View |
+| --- | --- |
+| `#contract=C…` | A contract's Events tab |
+| `#contract=C…&tab=holders` | Another tab (`transfers`, `state`, `holders`, `interface`, `upgrades`) |
+| `#contract=C…&event_name=mint&from_ledger=100&to_ledger=200` | Filtered events (`since` and `until` take RFC 3339 times) |
+| `#tx=<hash>` | A transaction's events |
+| `#event=<id>` | One event |
+
+### 4. Polling and API Errors
+The explorer refreshes `/health` every 10 seconds and the first page of the contract list every 30 seconds, only while its tab is visible: a background tab makes no requests and refreshes as soon as it is shown again. An unchanged contract list is not re-rendered, so scroll position is kept. When polling fails, one banner names the error and when the next attempt is due; after three consecutive failures the interval doubles with each failure (up to 5 minutes), and a `Retry-After` header from the API is honoured.
+
+### 5. Read Simulator & View Call
 The Interface tab includes an interactive simulation form. Users can specify view function parameters, and the UI will dispatch a request to `/contracts/:id/call` or `/contracts/:id/simulate` to run the execution using `simulateTransaction` on the Soroban RPC. It renders the typed result directly.
 
 ---

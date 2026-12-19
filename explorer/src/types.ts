@@ -19,7 +19,10 @@ export interface Contract {
 }
 
 export interface EventRecord {
+  event_id?: string;
+  contract_id?: string;
   ledger: number;
+  ledger_closed_at?: string;
   event_name?: string;
   event_type: string;
   enriched?: unknown;
@@ -49,13 +52,37 @@ export interface ContractState {
   }>;
 }
 
+export interface DataEntry {
+  key: unknown;
+  value: unknown;
+  ledger: number;
+  label?: string | null;
+  /** Hash of the ledger key; unique per key and used by `/data/:key_hash`. */
+  ledger_key_hash?: string;
+  /** Legacy key hash, still returned for older clients. */
+  key_hash?: string;
+  durability?: string;
+}
+
 export interface ContractData {
-  keys: Array<{
-    key: unknown;
-    value: unknown;
-    ledger: number;
-    label?: string;
-  }>;
+  keys: DataEntry[];
+}
+
+/** Filters accepted by `GET /contracts/:id/events`. Empty values are not sent. */
+export interface EventFilters {
+  event_name?: string;
+  from_ledger?: string;
+  to_ledger?: string;
+  /** RFC 3339 timestamp, inclusive. */
+  since?: string;
+  /** RFC 3339 timestamp, inclusive. */
+  until?: string;
+}
+
+/** Response of `GET /transactions/:tx_hash/events`: a Page<T> plus the hash. */
+export interface TxEvents extends Page<EventRecord> {
+  tx_hash: string;
+  count: number;
 }
 
 export interface InterfaceInfo {
