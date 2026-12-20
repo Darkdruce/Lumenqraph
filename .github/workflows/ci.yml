@@ -797,6 +797,22 @@ jobs:
       - name: Test (Playwright smoke)
         run: npm test
 
+  # Issue #896: every route registered in the API router must have a heading
+  # in docs/API.md, so the Markdown reference and the router cannot drift.
+  api-docs-drift:
+    name: API Documentation Drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Check every registered API route is documented
+        run: python3 scripts/check_api_docs.py
+
   # Issue #888: every MCP tool registered in crates/lumenqraph-mcp must be
   # documented in docs/MCP.md, so agents can discover and allowlist them.
   mcp-tools-docs:
