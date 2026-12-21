@@ -374,6 +374,25 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 
 ### Authentication
 
+#### `ADMIN_TOKEN`
+| Property | Value |
+|----------|-------|
+| **Default** | Unset or empty (admin key-management routes return `404` and appear disabled) |
+| **Example** | `$(openssl rand -hex 32)` |
+| **Valid Range** | Any non-empty, header-safe secret; the API does not enforce a minimum length or format |
+| **Services** | API |
+| **Tradeoff** | **Admin access** vs **Exposure**: This separate operator credential protects `GET/POST /admin/keys` and the revoke/rotate routes. When configured, missing or incorrect credentials return `401`; when unset or empty, these routes return `404`. Provide it as `Authorization: Bearer <token>` or `x-api-key: <token>`. |
+
+For production, use at least 32 bytes of cryptographically random secret material
+(64 hexadecimal characters). This is a recommendation, not a server-enforced
+minimum. Generate a value with:
+
+```bash
+export ADMIN_TOKEN="$(openssl rand -hex 32)"
+```
+
+Store the value in a deployment secret manager and never commit it.
+
 #### `REQUIRE_API_KEY`
 | Property | Value |
 |----------|-------|
@@ -415,11 +434,11 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 #### `RATE_LIMIT_TRUST_XFF`
 | Property | Value |
 |----------|-------|
-| **Default** | `false` |
-| **Example** | `true` |
+| **Default** | Unset (falls back to `0` trusted hops) |
+| **Example** | `true` (deprecated one-hop alias) |
 | **Valid Range** | `true` \| `false` |
 | **Services** | API |
-| **Tradeoff** | **Proxy-behind Setup** vs **Security**: When ON, uses the **right-most** `X-Forwarded-For` entry (the one appended by the proxy in front of this instance) to identify the client IP — i.e. exactly one trusted hop. Necessary when behind nginx/HAProxy or when this instance is mounted by a sibling via `INSTANCE_MOUNTS`. When OFF, uses connection source IP. **Only enable if behind a trusted proxy**; otherwise attackers can forge IPs and bypass rate limits. Recommended: `true` if behind reverse proxy, `false` otherwise |
+| **Tradeoff** | Deprecated compatibility alias for `TRUSTED_PROXY_HOPS`. It is read only when `TRUSTED_PROXY_HOPS` is unset: `true` maps to `1` trusted hop and `false` to `0`; an explicit `TRUSTED_PROXY_HOPS` value takes precedence. Use `TRUSTED_PROXY_HOPS` for new deployments. A startup warning is emitted when this alias is used. |
 
 #### `TRUSTED_PROXY_HOPS`
 | Property | Value |
@@ -472,14 +491,14 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 
 ### Body Limits
 
-#### `MAX_BODY_SIZE_BYTES`
+#### `MAX_REQUEST_BODY_BYTES`
 | Property | Value |
 |----------|-------|
-| **Default** | 10MB |
-| **Example** | `1MB` or `100MB` |
-| **Valid Range** | Any valid byte size |
+| **Default** | `65536` bytes (64 KiB) |
+| **Example** | `1048576` (1 MiB) |
+| **Valid Range** | Unsigned integer byte count (`u64`); suffixes such as `MB` are not accepted |
 | **Services** | API |
-| **Tradeoff** | **Memory** vs **Flexibility**: Larger limit = accept larger payloads (e.g., GraphQL queries). Smaller = prevent memory exhaustion. Typical: 1–10MB |
+| **Tradeoff** | **Memory** vs **Flexibility**: Larger limit accepts larger request payloads; smaller limits reduce memory exposure. `API_MAX_BODY_BYTES` is a legacy alias used only when this canonical variable is unset. |
 
 ### Instance Mounts (Proxy)
 
@@ -792,7 +811,7 @@ REQUIRE_API_KEY=true
 RPC_REQUIRE_API_KEY=true
 ANON_RATE_LIMIT_PER_MIN=20
 RPC_ROUTE_RATE_LIMIT_PER_MIN=5
-RATE_LIMIT_TRUST_XFF=true  # Only if behind trusted reverse proxy
+TRUSTED_PROXY_HOPS=1  # Only if behind exactly one trusted reverse proxy
 
 # Hardening
 GRAPHQL_INTROSPECTION_ENABLED=false
@@ -829,7 +848,7 @@ RUST_LOG=info,lumenqraph_indexer=warn,lumenqraph_api=warn,lumenqraph_webhooks=wa
 
 Lumenqraph validates configuration at startup. The API and webhooks services
 parse every setting once; a present but invalid numeric or boolean value
-(e.g. `ANON_RATE_LIMIT_PER_MIN=6O`, `API_MAX_BODY_BYTES=1MB`,
+(e.g. `ANON_RATE_LIMIT_PER_MIN=6O`, `API_MAX_BODY_BYTES=1048576`,
 `REQUIRE_API_KEY=ture`) stops the service with an error naming the variable
 instead of silently using the default. Booleans accept
 `1/true/yes/on` and `0/false/no/off`. Numeric settings are range-checked:
