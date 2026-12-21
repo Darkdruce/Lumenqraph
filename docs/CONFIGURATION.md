@@ -651,6 +651,7 @@ Every service reads the shared `DATABASE_*` settings. Each service also reads it
 | `METRICS_API_KEY` | unset | Used for `/metrics` only when `METRICS_BEARER_TOKEN` is unset. Provided for parity with the API's `METRICS_REQUIRE_API_KEY`. **Sensitive.** |
 | `RPC_URLS` | unset | Comma-separated Soroban RPC endpoints, tried in order. Takes precedence over `RPC_URL`. |
 | `SKIP_MIGRATIONS` | unset | Set to `1`, `true`, `yes` or `on` to skip running migrations at startup. |
+| `ALLOW_NETWORK_CHANGE` | `false` | Escape hatch for the stored-network-pin check: when the database was pinned to a different passphrase, the indexer refuses to start unless this is truthy. Setting it re-pins the database to the current `NETWORK_PASSPHRASE` and can mix data from different networks in one database. **Dangerous:** prefer a fresh database per network; set this only for a deliberate re-pin. See [MULTI_NETWORK.md](MULTI_NETWORK.md#network-safety). |
 | `DEGRADED_POLL_INTERVAL_SECS` | 300 | Poll interval used while the circuit breaker is open. |
 | `MAX_CONSECUTIVE_ERRORS` | 20 | Consecutive poll errors that open the circuit breaker, which switches polling to `DEGRADED_POLL_INTERVAL_SECS`. `0` disables the breaker. |
 | `ENRICHMENT_WARN_THRESHOLD` | 0.5 | Logs a warning when the fraction of events that could not be enriched exceeds this value (0.0 to 1.0). Out-of-range values fall back to 0.5. |
