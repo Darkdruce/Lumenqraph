@@ -41,6 +41,8 @@ ALLOWLIST = {
     "CARGO_PKG_VERSION": "compile-time env!() macro, not runtime configuration",
     "LUMENQRAPH_BUILD_TIME": "compile-time option_env!() macro, not runtime configuration",
     "LUMENQRAPH_GIT_SHA": "compile-time option_env!() macro, not runtime configuration",
+    "GENERATE_ME": "webhook-key placeholder prefix constant, not a runtime environment variable",
+    "BAD_USER_INPUT": "GraphQL error code constant, not a runtime environment variable",
 }
 
 # Test code reads and sets variables freely; it is not runtime configuration.
