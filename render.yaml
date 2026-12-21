@@ -32,7 +32,7 @@ services:
     # failed migration aborts the deploy before the running service is replaced
     # (run-all-in-one.sh then finds the schema already up to date):
     # preDeployCommand: lumenqraph-indexer migrate
-    healthCheckPath: /health
+    healthCheckPath: /readyz
 
     envVars:
       # Supabase session-pooler URI, from Supabase -> Project Settings ->

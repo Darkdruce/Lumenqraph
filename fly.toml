@@ -36,6 +36,8 @@ primary_region = "iad"
 # events; set it to a comma-separated allowlist for a focused, cheaper index.
 [env]
   API_BIND_ADDR = "0.0.0.0:8080"
+  INDEXER_HTTP_BIND_ADDR = "0.0.0.0:9090"
+  WEBHOOKS_METRICS_BIND_ADDR = "0.0.0.0:9091"
   # Fly's edge proxy appends the client IP to X-Forwarded-For: trust exactly one hop.
   TRUSTED_PROXY_HOPS = "1"
   RPC_URL = "https://mainnet.sorobanrpc.com"
@@ -65,7 +67,39 @@ primary_region = "iad"
     timeout = "5s"
     grace_period = "30s"
     method = "GET"
-    path = "/livez"
+    path = "/readyz"
+
+# Process checks keep the API's liveness separate from its routing readiness
+# and monitor both worker process groups on their private health listeners.
+[checks.api_livez]
+  port = 8080
+  type = "http"
+  interval = "15s"
+  timeout = "5s"
+  grace_period = "30s"
+  method = "GET"
+  path = "/livez"
+  processes = ["api"]
+
+[checks.indexer_ready]
+  port = 9090
+  type = "http"
+  interval = "15s"
+  timeout = "5s"
+  grace_period = "60s"
+  method = "GET"
+  path = "/readyz"
+  processes = ["indexer"]
+
+[checks.webhooks_ready]
+  port = 9091
+  type = "http"
+  interval = "15s"
+  timeout = "5s"
+  grace_period = "60s"
+  method = "GET"
+  path = "/health"
+  processes = ["webhooks"]
 
 # Resource allocation: the indexer does more work (WASM parsing, event decode,
 # state snapshots) than the stateless api and webhooks. Memory limits prevent

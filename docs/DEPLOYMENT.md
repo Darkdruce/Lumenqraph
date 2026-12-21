@@ -163,6 +163,13 @@ auto_start_machines = true
 min_machines_running = 1
 processes = ["api"]
 ```
+Fly routes API traffic only to machines whose `/readyz` check succeeds. This
+check requires a reachable, compatible Postgres database; `/livez` remains a
+separate API process check that does not depend on Postgres. The indexer and
+webhooks process groups also have checks on their health listeners (ports 9090
+and 9091). Their bind addresses are set to the private interface in `fly.toml`
+so Fly can reach them; do not expose these ports publicly.
+
 To scale the API horizontally:
 ```bash
 fly scale count api=2
@@ -305,7 +312,7 @@ openssl rand -hex 32
 #### 4. Prevent Inactivity Spin-Down (Keep-Alive Cron)
 Since Render will sleep the container if no HTTP requests are received, you must ping the health check endpoint.
 1. Create a free account at an external cron provider (e.g., [cron-job.org](https://cron-job.org)).
-2. Configure a cron job targeting `https://<your-render-subdomain>.onrender.com/health`.
+2. Configure a cron job targeting `https://<your-render-subdomain>.onrender.com/readyz`.
 3. Set the schedule to run **every 10 minutes**. This keeps the container awake and indexing continuously.
 
 #### 5. Configure Testnet & Mainnet Dual-Indexing
