@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when the Rust code reads an environment variable that
-docs/CONFIGURATION.md does not document.
+"""Fail when runtime environment variables and docs/CONFIGURATION.md drift.
 
 Every UPPER_SNAKE string literal in runtime (non-test) Rust source under
 crates/ is treated as a candidate environment variable. Scanning literals,
@@ -8,8 +7,12 @@ rather than only the arguments of known env helpers, also catches names passed
 through helpers (`env_parse_override`, `db_setting`), struct tables and loops
 such as `for key in ["METRICS_BEARER_TOKEN", "METRICS_API_KEY"]`.
 
-A candidate counts as documented when docs/CONFIGURATION.md mentions it in
-backticks, e.g. a `#### \\`NAME\\`` heading or a table cell.
+The check runs in both directions:
+
+  * a variable read by the code must appear in docs/CONFIGURATION.md (backticked,
+    e.g. a `#### \\`NAME\\`` heading or a table cell);
+  * a documented variable must appear in non-test runtime source, or be listed
+    in ALLOWLIST with a reason.
 
 Test code is excluded: `#[cfg(test)]` items are removed by brace matching, and
 tests/ and benches/ directories are skipped. Compile-time names that are never
@@ -19,8 +22,8 @@ Usage:
   python3 scripts/check_config_docs.py [--repo-root PATH]
 
 Exit codes:
-  0 - every runtime environment variable is documented
-  1 - at least one variable is missing from docs/CONFIGURATION.md
+  0 - code and documentation agree
+  1 - at least one name is missing from either side
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ ALLOWLIST = {
     "LUMENQRAPH_GIT_SHA": "compile-time option_env!() macro, not runtime configuration",
     "GENERATE_ME": "webhook-key placeholder prefix constant, not a runtime environment variable",
     "BAD_USER_INPUT": "GraphQL error code constant, not a runtime environment variable",
+    "RUST_LOG": "read by tracing_subscriber's default EnvFilter, not by a string literal in this codebase",
 }
 
 # Test code reads and sets variables freely; it is not runtime configuration.
@@ -129,7 +133,29 @@ def main() -> int:
         )
         return 1
 
-    print(f"OK: all {len(candidates)} environment variables read by the code are documented in docs/CONFIGURATION.md.")
+    # Reverse direction: a documented name must be backed by non-test runtime
+    # source. Otherwise stale documentation (e.g. a renamed variable) passes
+    # the one-way check forever.
+    source_names = set(used)
+    stale = sorted(
+        name for name in documented
+        if name not in source_names and name not in ALLOWLIST
+    )
+    if stale:
+        print(f"{len(stale)} documented environment variable(s) are not read by non-test runtime source:")
+        for key in stale:
+            print(f"  {key}  (docs/CONFIGURATION.md)")
+        print(
+            "\nRemove or rename stale entries in docs/CONFIGURATION.md, or add a "
+            "legitimate non-runtime name to ALLOWLIST in scripts/check_config_docs.py "
+            "with a reason."
+        )
+        return 1
+
+    print(
+        f"OK: all {len(candidates)} environment variables read by the code are documented "
+        f"in docs/CONFIGURATION.md, and all documented names appear in non-test runtime source."
+    )
     return 0
 
 

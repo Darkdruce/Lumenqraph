@@ -459,14 +459,14 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 
 ### Body Limits
 
-#### `MAX_BODY_SIZE_BYTES`
+#### `MAX_REQUEST_BODY_BYTES`
 | Property | Value |
 |----------|-------|
-| **Default** | 10MB |
-| **Example** | `1MB` or `100MB` |
-| **Valid Range** | Any valid byte size |
+| **Default** | 65536 bytes (64 KiB) |
+| **Example** | `131072` or `1048576` |
+| **Valid Range** | Positive integer (bytes) |
 | **Services** | API |
-| **Tradeoff** | **Memory** vs **Flexibility**: Larger limit = accept larger payloads (e.g., GraphQL queries). Smaller = prevent memory exhaustion. Typical: 1–10MB |
+| **Tradeoff** | **Memory** vs **Flexibility**: Larger limit accepts bigger request bodies (e.g., GraphQL queries) but raises memory use; smaller limits prevent memory exhaustion. `API_MAX_BODY_BYTES` is a legacy alias read only when this is unset. |
 
 ### Instance Mounts (Proxy)
 
@@ -651,7 +651,7 @@ Every service reads the shared `DATABASE_*` settings. Each service also reads it
 | `METRICS_API_KEY` | unset | Used for `/metrics` only when `METRICS_BEARER_TOKEN` is unset. Provided for parity with the API's `METRICS_REQUIRE_API_KEY`. **Sensitive.** |
 | `RPC_URLS` | unset | Comma-separated Soroban RPC endpoints, tried in order. Takes precedence over `RPC_URL`. |
 | `SKIP_MIGRATIONS` | unset | Set to `1`, `true`, `yes` or `on` to skip running migrations at startup. |
-| `ALLOW_NETWORK_CHANGE` | `false` | Escape hatch for the stored-network-pin check: when the database was pinned to a different passphrase, the indexer refuses to start unless this is truthy. Setting it re-pins the database to the current `NETWORK_PASSPHRASE` and can mix data from different networks in one database. **Dangerous:** prefer a fresh database per network; set this only for a deliberate re-pin. See [MULTI_NETWORK.md](MULTI_NETWORK.md#network-safety). |
+| `ALLOW_NETWORK_CHANGE` | `false` | Escape hatch for the stored-network-pin check: when the database was pinned to a different passphrase, the indexer refuses to start unless this is truthy. Setting it re-pins the database to the passphrase reported by the configured RPC (`RPC_URL` / `RPC_URLS`) and can mix data from different networks in one database. **Dangerous:** prefer a fresh database per network; set this only for a deliberate re-pin. See [MULTI_NETWORK.md](MULTI_NETWORK.md#network-safety). |
 | `INDEXER_LEDGER_INTERVAL_SECONDS` | 5 | Seconds per ledger used to estimate `lumenqraph_indexer_lag_seconds` from the ledger lag. Values below 1 are clamped to 1. |
 | `DEGRADED_POLL_INTERVAL_SECS` | 300 | Poll interval used while the circuit breaker is open. |
 | `MAX_CONSECUTIVE_ERRORS` | 20 | Consecutive poll errors that open the circuit breaker, which switches polling to `DEGRADED_POLL_INTERVAL_SECS`. `0` disables the breaker. |
