@@ -27,8 +27,8 @@ SPEC = SDK_DIR.parent.parent / "openapi.yaml"
 OUTPUT = SDK_DIR / "lumenqraph" / "models.py"
 
 HEADER = (
-    "# Generated from openapi.yaml by scripts/codegen.py. DO NOT EDIT.\n"
-    "# Regenerate with `python scripts/codegen.py`; CI checks for drift."
+    "# Generated from openapi.yaml by sdk/python/scripts/codegen.py. DO NOT EDIT.\n"
+    "# Regenerate from the repository root with `python sdk/python/scripts/codegen.py`; CI checks for drift."
 )
 
 ARGS = [

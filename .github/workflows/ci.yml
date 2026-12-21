@@ -197,6 +197,21 @@ jobs:
   # (the runtime stage has no rustc) and compares it against the channel pinned
   # in rust-toolchain.toml. Do not duplicate it here.
 
+  # Keep the environment example check independent of formatting and build
+  # failures so it runs on every pull request.
+  env-example-check:
+    name: Environment Example Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Check .env.example covers every env var
+        run: python3 scripts/check_env_example.py
+
   build-test:
     name: Build and Test (Postgres ${{ matrix.postgres }})
     runs-on: ubuntu-latest
@@ -242,8 +257,6 @@ jobs:
         run: python3 scripts/check_repository_hygiene.py
       - name: Test E2E smoke response fixtures
         run: bash scripts/e2e_smoke_test.sh --self-test
-      - name: Check .env.example covers every env var
-        run: python3 scripts/check_env_example.py
       - name: Verify database is available for ignored tests
         run: |
           if [ -z "${TEST_DATABASE_URL:-}" ]; then
@@ -495,6 +508,27 @@ jobs:
           python-version: "3.12"
       - name: Check every runtime env var is documented
         run: python3 scripts/check_config_docs.py
+      - name: Validate full Compose secret guards and database URL
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD=ci-compose-db-password
+          export WEBHOOK_ENCRYPTION_KEY=ci-compose-webhook-key
+          export MCP_AUTH_TOKEN=ci-compose-mcp-token
+
+          config=$(docker compose -f docker-compose.full.yml config)
+          grep -Fq 'postgres://lumenqraph:ci-compose-db-password@postgres:5432/lumenqraph' <<<"$config"
+
+          for secret in POSTGRES_PASSWORD WEBHOOK_ENCRYPTION_KEY MCP_AUTH_TOKEN; do
+            if output=$(env -u "$secret" docker compose -f docker-compose.full.yml config 2>&1); then
+              echo "::error::$secret must be required by docker-compose.full.yml"
+              exit 1
+            fi
+            if ! grep -Fq "set $secret" <<<"$output"; then
+              echo "::error::Compose did not report a clear missing-$secret message"
+              printf '%s\n' "$output"
+              exit 1
+            fi
+          done
 
   # Issue #357: build and validate the Python SDK so it stays installable.
   # `python -m build` produces an sdist and a wheel from sdk/python, and
@@ -797,6 +831,40 @@ jobs:
       - name: Test (Playwright smoke)
         run: npm test
 
+  # Issue #889: generate third-party licence notices from the dependency graph
+  # and fail if any crate carries a licence not listed in about.toml (which
+  # mirrors the allow-list in deny.toml). Complements `cargo deny check
+  # licenses` in supply-chain-security.
+  licenses:
+    name: Third-Party Licence Notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: cargo-about
+      - name: Install cargo-about
+        uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2
+        with:
+          tool: cargo-about
+      - name: Generate third-party licence notices
+        run: |
+          cargo about generate --config about.toml --fail \
+            --output-file /tmp/THIRD_PARTY_LICENSES
+          test -s /tmp/THIRD_PARTY_LICENSES
+      - name: Upload licence notices
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: third-party-licenses
+          path: /tmp/THIRD_PARTY_LICENSES
+          if-no-files-found: error
+          retention-days: 7
+
   # Issue #888: every MCP tool registered in crates/lumenqraph-mcp must be
   # documented in docs/MCP.md, so agents can discover and allowlist them.
   mcp-tools-docs:
@@ -832,6 +900,8 @@ jobs:
         run: pip install pyyaml
       - name: Check every alert metric is emitted by a scraped service
         run: python3 scripts/check_alert_metrics.py
+      - name: Check every alert runbook URL has a README heading
+        run: python3 scripts/check_runbook_links.py
       - name: promtool check config
         run: |
           docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" \
