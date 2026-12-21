@@ -197,6 +197,21 @@ jobs:
   # (the runtime stage has no rustc) and compares it against the channel pinned
   # in rust-toolchain.toml. Do not duplicate it here.
 
+  # Keep the environment example check independent of formatting and build
+  # failures so it runs on every pull request.
+  env-example-check:
+    name: Environment Example Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Check .env.example covers every env var
+        run: python3 scripts/check_env_example.py
+
   build-test:
     name: Build and Test (Postgres ${{ matrix.postgres }})
     runs-on: ubuntu-latest
@@ -242,8 +257,6 @@ jobs:
         run: python3 scripts/check_repository_hygiene.py
       - name: Test E2E smoke response fixtures
         run: bash scripts/e2e_smoke_test.sh --self-test
-      - name: Check .env.example covers every env var
-        run: python3 scripts/check_env_example.py
       - name: Verify database is available for ignored tests
         run: |
           if [ -z "${TEST_DATABASE_URL:-}" ]; then
