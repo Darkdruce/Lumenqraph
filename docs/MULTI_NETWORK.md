@@ -16,6 +16,12 @@ After evaluating the complexity vs. benefit trade-offs, the recommended approach
 
 This pattern provides clean separation, independent scaling, and simple operations while still presenting as "one logical deployment" to clients.
 
+## Network safety
+
+Each indexer stores the network passphrase it was first indexed with in `indexer_cursor`. On startup it refuses to run if `NETWORK_PASSPHRASE` differs from that stored pin, so a testnet RPC cannot silently be pointed at a mainnet database (or the reverse).
+
+`ALLOW_NETWORK_CHANGE=true` is the escape hatch for a deliberate re-pin: it lets the indexer start and rewrites the stored pin to the current passphrase. This can mix ledger/event data from different networks in the same database, so prefer a fresh database per network and use the override only when you intend to migrate the existing database. See [CONFIGURATION.md](CONFIGURATION.md) for the variable reference.
+
 ## Why One-Instance-Per-Network?
 
 ### Benefits

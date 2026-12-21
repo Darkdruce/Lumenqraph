@@ -683,6 +683,8 @@ Every service reads the shared `DATABASE_*` settings. Each service also reads it
 | `METRICS_API_KEY` | unset | Used for `/metrics` only when `METRICS_BEARER_TOKEN` is unset. Provided for parity with the API's `METRICS_REQUIRE_API_KEY`. **Sensitive.** |
 | `RPC_URLS` | unset | Comma-separated Soroban RPC endpoints, tried in order. Takes precedence over `RPC_URL`. |
 | `SKIP_MIGRATIONS` | unset | Set to `1`, `true`, `yes` or `on` to skip running migrations at startup. |
+| `ALLOW_NETWORK_CHANGE` | `false` | Escape hatch for the stored-network-pin check: when the database was pinned to a different passphrase, the indexer refuses to start unless this is truthy. Setting it re-pins the database to the passphrase reported by the configured RPC (`RPC_URL` / `RPC_URLS`) and can mix data from different networks in one database. **Dangerous:** prefer a fresh database per network; set this only for a deliberate re-pin. See [MULTI_NETWORK.md](MULTI_NETWORK.md#network-safety). |
+| `INDEXER_LEDGER_INTERVAL_SECONDS` | 5 | Seconds per ledger used to estimate `lumenqraph_indexer_lag_seconds` from the ledger lag. Values below 1 are clamped to 1. |
 | `DEGRADED_POLL_INTERVAL_SECS` | 300 | Poll interval used while the circuit breaker is open. |
 | `MAX_CONSECUTIVE_ERRORS` | 20 | Consecutive poll errors that open the circuit breaker, which switches polling to `DEGRADED_POLL_INTERVAL_SECS`. `0` disables the breaker. |
 | `ENRICHMENT_WARN_THRESHOLD` | 0.5 | Logs a warning when the fraction of events that could not be enriched exceeds this value (0.0 to 1.0). Out-of-range values fall back to 0.5. |
@@ -702,6 +704,7 @@ Every service reads the shared `DATABASE_*` settings. Each service also reads it
 |----------|---------|---------|
 | `MAX_REQUEST_BODY_BYTES` | 65536 | Maximum request body size. **Sensitive:** a resource limit. |
 | `API_MAX_BODY_BYTES` | 65536 | Legacy alias for `MAX_REQUEST_BODY_BYTES`. Read only when that variable is unset. |
+| `ADMIN_TOKEN` | unset | Bearer credential for the admin API (`/admin/*`, API-key management). When unset the admin API is disabled and its routes return 404. **Sensitive:** grants key-management access; generate a long random value (for example `openssl rand -hex 32`) and keep it secret. |
 | `API_REQUEST_TIMEOUT_SECS` | 60 | Per-request timeout. Valid range: 1 ≤ value ≤ 3600. `0` would make every request time out immediately and fails startup. |
 | `API_SHUTDOWN_TIMEOUT_SECS` | 30 | How long in-flight requests may run during graceful shutdown. Valid range: 1 ≤ value ≤ 3600. |
 | `EXPLORER_DIR` | `explorer` | Directory of the static explorer UI served at `/`. The Docker image uses `/app/explorer`. |
@@ -740,6 +743,7 @@ Every service reads the shared `DATABASE_*` settings. Each service also reads it
 | `WEBHOOKS_METRICS_BIND_ADDR` | `127.0.0.1:9091` | Address for the webhook service's metrics endpoint. Loopback by default. **Sensitive:** binding to a public interface exposes it. |
 | `WEBHOOK_DELIVERY_RETENTION_DAYS` | 14 | Days to keep delivery records before pruning them. |
 | `WEBHOOK_PENDING_MAX_AGE` | 7 | Days before pending deliveries for paused or auto-disabled subscriptions expire as failed. Set to `0` to disable expiry. |
+| `WEBHOOK_HEALTH_PENDING_LIMIT` | 1000 | Pending-delivery threshold above which the webhooks `/health` endpoint reports `degraded` (still HTTP 200, with counts). Values below 1 are clamped to 1. |
 
 ### Telemetry (all services)
 
