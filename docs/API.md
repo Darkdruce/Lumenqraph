@@ -184,6 +184,15 @@ Response:
 }
 ```
 
+### `GET /contracts/:id/events/stream`
+Server-Sent Events (SSE) stream of new events for a contract. Query: `event_name`
+(optional filter), `cursor` and `cursor_event_id` (resume cursor; the
+`Last-Event-ID` header takes priority), `poll_interval` (seconds, 1–60, default
+5). The stream starts at the current head when no cursor is supplied and sends
+events with `(ledger, event_id)` after the cursor. Requires an API key like the
+other data routes. Release the concurrency slot after the response headers are
+sent; per-stream caps are not enforced yet ([#1019](https://github.com/Lumen-Scribe/Lumenqraph/issues/1019)).
+
 ### `GET /contracts/:id/stats`
 Aggregated time-series event statistics for a contract, bucketed by a specified time resolution or ledger using Postgres `date_trunc`.
 
@@ -575,8 +584,12 @@ back as `400 {"error": "simulation failed: ..."}`.
 ## GraphQL
 
 ### `POST /graphql`
-Executes queries; `GET /graphql` serves the GraphiQL IDE in a browser. Behind
-the same auth and rate limiting as the REST data routes.
+Executes GraphQL queries. Behind the same auth and rate limiting as the REST
+data routes.
+
+### `GET /graphql`
+Serves the GraphiQL IDE in a browser. Returns `404` unless
+`GRAPHQL_INTROSPECTION_ENABLED=true`; use `POST /graphql` for queries.
 
 REST stays the primary, zero-dependency interface; GraphQL is for clients that
 want to select fields and page with cursors. High-volume lists (`events`,
@@ -707,6 +720,16 @@ and an ambiguous prefix or already-revoked key returns `409`.
 
 ## Webhooks (authenticated)
 
+Every webhook **management** route (everything under `/webhooks` except
+creation) always requires a valid API key, regardless of `REQUIRE_API_KEY`;
+anonymous callers get `401 unauthorized`. `GET` routes require the `read` scope
+and mutating routes require `webhooks:write`. Subscriptions are owner-scoped:
+a key can only see or change subscriptions it created, and another key's
+subscription ID returns `404 not_found`. Management requests are rate-limited
+against the key's normal per-minute limit in a separate `manage:` bucket (they
+do not share the data-read bucket) and count toward the per-IP concurrency cap.
+`POST /webhooks` creation uses its own webhook bucket.
+
 ### `POST /webhooks`
 Body: `{ "url": "https://...", "kind": "event", "contract_id": null, "event_name": "transfer" }`
 (all but `url` optional). Returns the subscription including a one-time `secret`
@@ -723,7 +746,13 @@ contracts. An `upgrade` delivery is signed identically, and carries:
 ```
 
 ### `GET /webhooks`
-Lists subscriptions (secrets omitted).
+Lists the caller's subscriptions (secrets omitted).
+
+### `GET /webhooks/:id`
+Returns one subscription owned by the caller (secrets omitted): `id`, `url`,
+`kind`, `contract_id`, `event_name`, `contract_ids`, `event_names`, `filter`,
+`active`, `created_at`, `auto_disabled_at`, `auto_disabled_reason`. Returns
+`404 not_found` for an unknown ID or a subscription owned by another key.
 
 ### `PATCH /webhooks/:id`
 Pause/resume or update a subscription without losing its secret.
@@ -773,24 +802,185 @@ Removes a subscription (and cascades its deliveries).
 
 ### `POST /webhooks/:id/rotate-secret`
 Rotates the HMAC signing secret for a subscription. Returns the new secret
-**once only** — store it immediately. The previous secret remains valid for a
-configurable grace period (default 5 minutes, set via `WEBHOOK_SECRET_GRACE_SECS`)
-so consumers can roll out the new secret without a verification gap.
+**once only** — store it immediately. Optional body: `{ "grace_seconds": 86400 }`
+(0–604800, default `86400` = 24 hours). During the grace window the dispatcher
+signs each delivery with both the new and previous secrets, so consumers can
+roll out the new secret without a verification gap. A second rotation while a
+grace window is still open returns `409 conflict`.
 
 ```json
 {
   "id": "...",
   "secret": "<new-hex-secret>",
-  "previous_secret_valid_until": "2025-01-24T12:05:00Z",
-  "message": "Store this secret immediately — it will not be shown again."
+  "previous_secret_expires_at": "2025-01-24T12:05:00Z"
 }
 ```
 
 Delivery history and the subscription watermark are fully preserved — no
-deliveries are replayed and no events are missed.
+deliveries are replayed and no events are missed. Requires a key that owns the
+subscription; unknown or foreign IDs return `404 not_found`.
+
+### `POST /webhooks/:id/redrive`
+Requeues **failed** deliveries for a subscription so the dispatcher retries
+them. Only the owning key may call it, and the subscription must be active and
+not auto-disabled — otherwise the call returns `409 conflict` (`re-enable it
+before redriving`).
+
+Query parameters:
+- `since` (optional RFC 3339 timestamp) — only failed deliveries with
+  `created_at >= since` are requeued. With `since`, redrive can target deliveries
+  left over from an outage without replaying older failures.
+- `max` (optional, default `1000`, range 1–10000) — maximum number of deliveries
+  to reset in this call. When `has_more` is `true`, call again to continue. An
+  out-of-range value returns `400 bad_request`.
+
+Each redriven delivery is reset to `pending` with `attempts = 0`, its error and
+last response fields cleared, and `next_attempt_at` spread over the next 0–300
+seconds so a recovered endpoint is not hit by every delivery at once. The call
+is idempotent in the sense that already-delivered, pending and non-matching rows
+are untouched; calling again after `has_more` is `false` returns
+`{ "redriven": 0, "has_more": false }`.
+
+Response:
+```json
+{ "redriven": 120, "has_more": true }
+```
+
+Errors: `400 bad_request` (`max` out of range), `401 unauthorized`,
+`404 not_found` (unknown or not owned), `409 conflict` (inactive or
+auto-disabled subscription), `429 rate_limited`.
+
+### `POST /webhooks/:id/reenable`
+Clears an auto-disable and reactivates a subscription: sets `active = true`,
+clears `auto_disabled_at` and `auto_disabled_reason`, and resets
+`consecutive_failures` to 0. No request body. Only the owning key may call it.
+
+Response:
+```json
+{ "reenabled": true }
+```
+
+If the subscription is not currently auto-disabled (for example it is already
+active or was paused manually), the call is a no-op and returns
+`{ "reenabled": false }` with `200 OK`. It is therefore safe to retry.
+
+Errors: `401 unauthorized`, `404 not_found` (unknown or not owned),
+`429 rate_limited`.
+
+### `POST /webhooks/:id/test`
+Sends a signed `ping` to the subscription's URL immediately and reports what the
+endpoint answered. No request body. Only the owning key may call it.
+
+The ping is sent directly, not queued: it does not create a
+`webhook_deliveries` row, does not change delivery retry state, and is not
+retried. The body is `{ "type": "ping", "subscription_id": "<uuid>",
+"delivery_id": "<uuid>", "sent_at": "<RFC 3339>" }`. Headers: `Content-Type:
+application/json`, `X-Lumenqraph-Signature: t=<unix>,v1=<hmac>` (signed with the
+subscription's current secret using `HMAC-SHA256(secret, "<t>.<body>")`),
+`X-Lumenqraph-Delivery-Id` and `X-Lumenqraph-Timestamp`. The destination is
+validated at delivery time and pinned; redirects are not followed; connect
+timeout is 5 seconds and total timeout is 10 seconds.
+
+Response when the request reaches an endpoint:
+```json
+{ "delivery_id": "...", "delivered": true, "status_code": 200 }
+```
+`delivered` is `true` only for a 2xx response; a non-2xx response returns
+`delivered: false` with its `status_code`. On a network error the response has
+no `status_code` and reports a coarse error class:
+```json
+{ "delivery_id": "...", "delivered": false, "error": "timeout" }
+```
+`error` is `timeout`, `connect_failed` or `request_failed` (raw transport text
+is never reflected).
+
+Errors: `400 bad_request` (the stored URL is not deliverable), `401
+unauthorized`, `404 not_found` (unknown or not owned), `429 rate_limited`,
+`500 internal_error`.
 
 ### Verifying a delivery
 The `v1` value is the hex-encoded `HMAC-SHA256(secret, "{timestamp}.{raw_request_body}")`.
 Validate the timestamp against a short tolerance window to prevent replay attacks;
 the Python and TypeScript SDK verifiers reject signatures more than five minutes old
 by default.
+
+## Admin API (`ADMIN_TOKEN`)
+
+The `/admin/keys` routes manage API keys for operators. They use a **separate**
+credential from API keys: set `ADMIN_TOKEN` to a strong random value and send it
+as `Authorization: Bearer <ADMIN_TOKEN>` (or `x-api-key: <ADMIN_TOKEN>`). Regular
+API keys, including keys with the `admin` scope, are not accepted on these
+routes.
+
+The admin API is disabled by default. When `ADMIN_TOKEN` is unset or empty, each
+`/admin/keys` route returns `404 not_found`, as if the routes did not exist. A
+missing or wrong token returns `401 unauthorized`. Responses use the standard
+error envelope (`{ "code": "...", "error": "..." }`). Keys are addressed by
+`key_prefix`, the first 8 lowercase hex characters of the SHA-256 hash of the
+key. Plaintext keys are returned only by create and rotate. Every create, revoke
+and rotate writes an `audit_log` row in the same transaction as the change.
+
+### `GET /admin/keys`
+Lists metadata for every API key, newest first. Never returns plaintext keys or
+full hashes.
+```json
+[
+  {
+    "key_prefix": "3f9a1c2b",
+    "name": "ci-reader",
+    "tier": "free",
+    "rate_limit_per_min": 120,
+    "scopes": ["read"],
+    "revoked": false,
+    "expires_at": null,
+    "last_used_at": null,
+    "created_at": "2026-07-15T12:00:00Z"
+  }
+]
+```
+
+### `POST /admin/keys`
+Creates an API key. Body fields:
+- `name` (required): 1–100 characters after trimming.
+- `tier` (optional, default `free`): 1–32 characters, `a-z`, `0-9`, `-` or `_`.
+- `rate_limit_per_min` (optional, default `60`): integer 1–100000.
+- `scopes` (optional, default `["read"]`): one or more of `read`, `rpc`,
+  `webhooks:write`, `admin`.
+- `expires_at` (optional): RFC 3339 timestamp in the future; omit for a key that
+  never expires.
+
+Returns `201 Created` with the plaintext `key` (`lqk_` prefix) plus the metadata
+fields shown above. The plaintext is shown only in this response.
+```json
+{ "key": "lqk_...", "key_prefix": "3f9a1c2b", "name": "ci-reader",
+  "tier": "free", "rate_limit_per_min": 120, "scopes": ["read"],
+  "revoked": false, "expires_at": null, "last_used_at": null,
+  "created_at": "2026-07-15T12:00:00Z" }
+```
+
+### `POST /admin/keys/:prefix/revoke`
+Revokes a key immediately. `:prefix` must be 8–64 lowercase hex characters of
+the key's SHA-256 hash. Idempotent: revoking an already-revoked key returns the
+same metadata. Returns `200 OK` with the key metadata. `400 bad_request` for a
+malformed prefix, `404 not_found` if no key matches, and `409 conflict` if the
+prefix matches more than one key (use a longer prefix). Revocation evicts the
+key from this API instance's cache immediately; other replicas converge within
+`API_KEY_CACHE_TTL_SECS`.
+
+### `POST /admin/keys/:prefix/rotate`
+Issues a replacement key with the same name, tier, rate limit, scopes and expiry
+as the key addressed by `:prefix`. Optional body: `{ "grace_seconds": 0 }`
+(0–604800, default `0`). With `0` the old key is revoked immediately; with a
+positive value its expiry is capped at `now + grace_seconds` so existing callers
+can migrate. Returns `200 OK` with the new plaintext `key`, its metadata, and a
+`previous` object with the old key's metadata. The old key's hash must not
+already be revoked; `400 bad_request` for a malformed prefix or out-of-range
+grace, `404 not_found` if no key matches, and `409 conflict` if the prefix is
+ambiguous or the key is already revoked.
+```json
+{ "key": "lqk_...", "key_prefix": "7d2e4f10", "name": "ci-reader",
+  "tier": "free", "rate_limit_per_min": 120, "scopes": ["read"],
+  "revoked": false, "expires_at": null, "last_used_at": null,
+  "created_at": "2026-07-15T12:05:00Z",
+  "previous": { "key_prefix": "3f9a1c2b", "revoked": true, "...": "..." } }
+```

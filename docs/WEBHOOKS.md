@@ -280,7 +280,9 @@ If a subscription exceeds consecutive failures, it's automatically disabled and 
 - `auto_disabled_reason`: Human-readable reason
 - `active`: Set to `false`
 
-To re-enable, manually set `active = true`:
+To re-enable, call `POST /webhooks/:id/reenable` with the key that owns the
+subscription (see [Recovering from failures](#recovering-from-failures)), or set
+`active = true` directly in SQL:
 
 ```sql
 UPDATE webhook_subscriptions SET active = true WHERE id = '...';
@@ -449,6 +451,91 @@ Use a tool like [RequestBin](https://requestbin.com/) or [Webhook.cool](https://
    ```
 3. Index an event that matches your filters
 4. Check the requestbin dashboard to see the HTTP POST, headers, and signature
+
+## Recovering from Failures
+
+When a subscriber endpoint is down long enough to fail deliveries, use the
+management API to inspect, fix and replay them. All examples assume the API at
+`http://localhost:8080` and an API key that **owns** the subscription; every
+management route always requires a valid key and scopes the lookup to that key
+(another key's subscription returns `404`). `GET` routes need the `read` scope;
+mutating routes need `webhooks:write`.
+
+### 1. Inspect the subscription and its deliveries
+
+```bash
+KEY="lqk_..."
+SUB="00000000-0000-0000-0000-000000000000"
+API="http://localhost:8080"
+
+# Is it active, and why was it auto-disabled?
+curl -s "$API/webhooks/$SUB" -H "Authorization: Bearer $KEY"
+
+# Find failed attempts and their last error/status.
+curl -s "$API/webhooks/$SUB/deliveries?limit=50&include_summary=true" \
+  -H "Authorization: Bearer $KEY"
+```
+
+A delivery counts as `failed` once it exhausts `WEBHOOK_MAX_ATTEMPTS` (6 by
+default). Auto-disabled subscriptions have `auto_disabled_at` and
+`auto_disabled_reason` set and `active: false`.
+
+### 2. Fix the subscriber endpoint
+
+Restore the endpoint and confirm it accepts signed POSTs. It must return a `2xx`
+status within `WEBHOOK_TOTAL_TIMEOUT_SECS` (10 seconds by default); redirects are
+not followed and count as failures. You can send a signed `ping` without
+changing delivery state:
+
+```bash
+curl -s -X POST "$API/webhooks/$SUB/test" -H "Authorization: Bearer $KEY"
+# {"delivery_id":"...","delivered":true,"status_code":200}
+```
+
+The ping is signed with the current secret (`X-Lumenqraph-Signature`), carries
+`X-Lumenqraph-Delivery-Id` and `X-Lumenqraph-Timestamp`, and is not queued or
+retried. If `delivered: false`, check `status_code` or the error class
+(`timeout`, `connect_failed`, `request_failed`) before continuing.
+
+### 3. Re-enable an auto-disabled subscription
+
+Redrive refuses inactive or auto-disabled subscriptions (`409 conflict`), so
+clear the auto-disable first:
+
+```bash
+curl -s -X POST "$API/webhooks/$SUB/reenable" -H "Authorization: Bearer $KEY"
+# {"reenabled":true}
+```
+
+If it was not auto-disabled, the call is a no-op returning
+`{"reenabled":false}`. It resets `consecutive_failures` and clears the
+auto-disable fields.
+
+### 4. Redrive failed deliveries
+
+```bash
+# Requeue up to 1000 failed deliveries created since the outage started.
+curl -s -X POST "$API/webhooks/$SUB/redrive?since=2026-07-15T10:00:00Z&max=1000" \
+  -H "Authorization: Bearer $KEY"
+# {"redriven":1000,"has_more":true}
+
+# has_more is true: call again to requeue the next batch.
+curl -s -X POST "$API/webhooks/$SUB/redrive?since=2026-07-15T10:00:00Z" \
+  -H "Authorization: Bearer $KEY"
+# {"redriven":120,"has_more":false}
+```
+
+Redrive only touches `failed` deliveries (never `delivered` or `pending` ones),
+resets them to `pending` with zero attempts, and spreads the retry time over the
+next 0–300 seconds so the subscriber is not hit all at once. `max` defaults to
+1000 and accepts 1–10000; a bad value returns `400 bad_request`. Repeating the
+call while `has_more` is `true` is safe, and a call with no matching failures
+returns `{"redriven":0,"has_more":false}`. Retry every request that returns
+`429 rate_limited` after the `Retry-After` header.
+
+> If the failed delivery's source event has already been pruned by
+> `RETENTION_LEDGERS`, redrive cannot deliver it. Audit and replay inside the
+> retention window (see [Retention and Event Pruning](#retention-and-event-pruning)).
 
 ## Troubleshooting
 
