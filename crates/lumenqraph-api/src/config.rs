@@ -67,6 +67,8 @@ pub struct ApiConfig {
     pub db: DbConfig,
     pub bind_addr: String,
     pub rpc_url: String,
+    pub rpc_urls: Vec<String>,
+    pub rpc_headers: reqwest::header::HeaderMap,
     pub rpc_timeout_secs: u64,
     pub request_timeout_secs: u64,
     pub shutdown_timeout_secs: u64,
@@ -81,9 +83,6 @@ pub struct ApiConfig {
     pub rpc_require_auth: bool,
     pub rpc_anon_rate_limit: i32,
     pub metrics_require_auth: bool,
-    /// Trust `X-Forwarded-For` / `Forwarded` for the client IP. Only the
-    /// right-most (last-hop) entry is used — see `auth::extract_client_ip`.
-    pub trust_xff: bool,
     pub max_concurrent_per_ip: usize,
 
     pub call_cache_max_entries: usize,
@@ -138,6 +137,17 @@ impl ApiConfig {
         let cors_allowed_origins = env_string("CORS_ALLOWED_ORIGINS", "");
         parse_cors_origins(&cors_allowed_origins)?;
 
+        let rpc_url_env = std::env::var("RPC_URL").ok();
+        let rpc_urls = crate::rpc::parse_rpc_urls(rpc_url_env.as_deref());
+        if rpc_urls.is_empty() {
+            return Err(anyhow::anyhow!(
+                "at least one RPC endpoint is required: set RPC_URL or RPC_URLS"
+            ));
+        }
+        let rpc_url = rpc_urls[0].clone();
+        let rpc_headers =
+            crate::rpc::parse_rpc_headers(&std::env::var("RPC_HEADERS").unwrap_or_default())?;
+
         let proxy_defaults = ProxyConfig::default();
 
         Ok(Self {
@@ -150,7 +160,9 @@ impl ApiConfig {
                 connect_retries: env_range("DATABASE_CONNECT_RETRIES", 30, 0, 10_000)?,
             },
             bind_addr: env_string("API_BIND_ADDR", "0.0.0.0:8080"),
-            rpc_url: std::env::var("RPC_URL").context("missing RPC_URL")?,
+            rpc_url: rpc_url.clone(),
+            rpc_urls,
+            rpc_headers,
             rpc_timeout_secs: env_range("RPC_TIMEOUT_SECS", 30, 1, 3_600)?,
             request_timeout_secs: env_range("API_REQUEST_TIMEOUT_SECS", 60, 1, 3_600)?,
             shutdown_timeout_secs: env_range("API_SHUTDOWN_TIMEOUT_SECS", 30, 1, 3_600)?,
@@ -168,7 +180,6 @@ impl ApiConfig {
             rpc_require_auth: env_bool("RPC_REQUIRE_API_KEY", false)?,
             rpc_anon_rate_limit: env_range("RPC_ROUTE_RATE_LIMIT_PER_MIN", 10, 0, 1_000_000)?,
             metrics_require_auth: env_bool("METRICS_REQUIRE_API_KEY", false)?,
-            trust_xff: env_bool("RATE_LIMIT_TRUST_XFF", false)?,
             max_concurrent_per_ip: env_range("MAX_CONCURRENT_PER_IP", 100, 1, 100_000)?,
 
             call_cache_max_entries: env_range("CALL_CACHE_MAX_ENTRIES", 1000, 1, 10_000_000)?,
@@ -274,6 +285,8 @@ impl ApiConfig {
             },
             bind_addr: "127.0.0.1:0".into(),
             rpc_url: "http://127.0.0.1:26657".into(),
+            rpc_urls: vec!["http://127.0.0.1:26657".into()],
+            rpc_headers: reqwest::header::HeaderMap::new(),
             rpc_timeout_secs: 30,
             request_timeout_secs: 60,
             shutdown_timeout_secs: 30,
@@ -286,7 +299,6 @@ impl ApiConfig {
             rpc_require_auth: false,
             rpc_anon_rate_limit: 10,
             metrics_require_auth: false,
-            trust_xff: false,
             max_concurrent_per_ip: 100,
             call_cache_max_entries: 100,
             call_cache_ttl_secs: 5,
@@ -330,6 +342,8 @@ impl fmt::Debug for ApiConfig {
             db,
             bind_addr,
             rpc_url,
+            rpc_urls,
+            rpc_headers,
             rpc_timeout_secs,
             request_timeout_secs,
             shutdown_timeout_secs,
@@ -342,7 +356,6 @@ impl fmt::Debug for ApiConfig {
             rpc_require_auth,
             rpc_anon_rate_limit,
             metrics_require_auth,
-            trust_xff,
             max_concurrent_per_ip,
             call_cache_max_entries,
             call_cache_ttl_secs,
@@ -369,6 +382,8 @@ impl fmt::Debug for ApiConfig {
             .field("db", db)
             .field("bind_addr", bind_addr)
             .field("rpc_url", &redact_url(rpc_url))
+            .field("rpc_urls", &rpc_urls.iter().map(|url| redact_url(url)).collect::<Vec<_>>())
+            .field("rpc_headers", &rpc_headers.keys().collect::<Vec<_>>())
             .field("rpc_timeout_secs", rpc_timeout_secs)
             .field("request_timeout_secs", request_timeout_secs)
             .field("shutdown_timeout_secs", shutdown_timeout_secs)
@@ -382,7 +397,6 @@ impl fmt::Debug for ApiConfig {
             .field("rpc_require_auth", rpc_require_auth)
             .field("rpc_anon_rate_limit", rpc_anon_rate_limit)
             .field("metrics_require_auth", metrics_require_auth)
-            .field("trust_xff", trust_xff)
             .field("max_concurrent_per_ip", max_concurrent_per_ip)
             .field("call_cache_max_entries", call_cache_max_entries)
             .field("call_cache_ttl_secs", call_cache_ttl_secs)
@@ -708,7 +722,6 @@ mod tests {
             "rpc_require_auth",
             "rpc_anon_rate_limit",
             "metrics_require_auth",
-            "trust_xff",
             "max_concurrent_per_ip",
             "call_cache_max_entries",
             "call_cache_ttl_secs",

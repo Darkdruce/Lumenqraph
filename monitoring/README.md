@@ -178,22 +178,108 @@ seconds since update for cursor freshness.
 
 ### Critical Alerts
 
-- **LumenqraphAPIDown / LumenqraphIndexerDown / LumenqraphWebhooksDown** - `up{job=...} == 0` for 2+ minutes (service crashed or unreachable)
-- **LumenqraphIndexerMetricsAbsent** - `lumenqraph_indexer_last_processed_ledger{job="lumenqraph-indexer"}` series absent for 2+ minutes
-- **LumenqraphIndexerHeartbeatStale** - Indexer poll-loop heartbeat (`lumenqraph_indexer_heartbeat_timestamp_seconds`) stale for 4+ minutes
-- **IndexerStalled** - No events ingested in 5+ minutes while lag exists, or the
-  cursor has not advanced (`lumenqraph_indexer_seconds_since_progress`) in 5+ minutes
-- **IndexerLagCritical** - Lag > 500 ledgers for 2+ minutes
-- **LumenqraphWebhookBacklogCritical** - Pending webhook deliveries > 5000 for 5+ minutes
+#### LumenqraphAPIDown
+
+Confirm the API target is healthy and inspect application logs, database connectivity, and recent deploys.
+
+#### LumenqraphIndexerDown
+
+Confirm the indexer process and database are available; inspect crash logs and restart only after identifying the cause.
+
+#### LumenqraphWebhooksDown
+
+Confirm the webhooks worker and its database connection are healthy; inspect delivery-worker logs.
+
+#### LumenqraphIndexerMetricsAbsent
+
+Check the indexer metrics endpoint and scrape target, then inspect whether the indexer process is running.
+
+#### LumenqraphIndexerHeartbeatStale
+
+Inspect the indexer poll loop, RPC availability, and database latency; restore the heartbeat before investigating downstream lag.
+
+#### LumenqraphIndexerStalled
+
+Check RPC errors, database locks, and the indexer cursor; resolve the blocking dependency before replaying ingestion.
+
+#### LumenqraphIndexerLagCritical
+
+Check RPC and database health, then scale or restart the indexer only after confirming it can safely resume from its cursor.
+
+#### LumenqraphWebhookBacklogCritical
+
+Check worker capacity and endpoint failures; preserve pending rows and resolve the slow or failing subscriber.
 
 ### Warning Alerts
 
-- **IndexerLagHigh** - Lag > 100 ledgers for 5+ minutes
-- **IndexerErrorRateHigh** - Error rate > 1% over 5 minutes
-- **LargeLagGrowth** - Lag grew > 1000 ledgers/hour
-- **IngestRateLow** - Processing < 1 event/sec for 10+ minutes
-- **APINoRequests** - No API requests for 5+ minutes
-- **LumenqraphWebhookBacklogHigh** - Pending webhook deliveries > 500 for 5+ minutes
+#### LumenqraphIndexerLagHigh
+
+Review RPC latency, database load, and cursor progress before the lag reaches the critical threshold.
+
+#### LumenqraphIndexerErrorRateHigh
+
+Inspect recent indexer errors and RPC responses; verify whether failures are transient or data-specific.
+
+#### LumenqraphLargeLagGrowth
+
+Compare ingestion rate with chain growth and check for a recent deployment or provider degradation.
+
+#### LumenqraphIngestRateLow
+
+Check poll-loop health, RPC responses, and whether the source chain has produced new events.
+
+#### LumenqraphAPINoRequests
+
+Verify traffic, ingress routing, and client health; distinguish an expected quiet period from an outage.
+
+#### LumenqraphWebhookBacklogHigh
+
+Review pending delivery age and endpoint response failures; increase worker capacity if the backlog is growing.
+
+#### LumenqraphUnrecoveredMissedRanges
+
+Inspect missed-range recovery logs and RPC availability; confirm the recovery queue is progressing.
+
+#### LumenqraphUnrecoverableMissedRanges
+
+Treat as a data-integrity incident: preserve logs, identify the affected ledger range, and coordinate a replay.
+
+#### LumenqraphRPCRetentionMarginLow
+
+Check the configured RPC retention window and indexer progress; prioritize catch-up before the margin is exhausted.
+
+#### LumenqraphRPCFailovers
+
+Inspect provider health and failover frequency; verify the active RPC endpoint and configured fallback list.
+
+#### LumenqraphAuditDrops
+
+Inspect audit queue capacity and database errors; determine whether security events are being lost.
+
+#### LumenqraphRateLimitBackendErrors
+
+Check the rate-limit backend and Redis connectivity; confirm protection has not silently degraded.
+
+#### LumenqraphSpecFetchFailures
+
+Inspect contract-spec source endpoints and cache errors; retry only after confirming the source is available.
+
+#### LumenqraphTimestampParseErrors
+
+Inspect malformed timestamps and the upstream payloads that produced them; preserve examples for correction.
+
+#### LumenqraphConsecutiveErrors
+
+Review the indexer error stream and dependencies, then resolve the common failure before restarting.
+
+#### LumenqraphSSEListenerDown
+
+Check SSE listener health, network connectivity, and client subscriptions; restore the listener and verify delivery.
+
+#### LumenqraphEnrichmentRateLow
+
+Inspect enrichment inputs, queue depth, and recent schema changes for a sustained drop.
+
 
 ## Validating the Configuration
 

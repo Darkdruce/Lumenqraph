@@ -2,13 +2,16 @@
 # webhooks, mcp), all built from the one Dockerfile image.
 # For dev with only Postgres, use docker-compose.yml instead.
 #
-# IMPORTANT: Set POSTGRES_PASSWORD and WEBHOOK_ENCRYPTION_KEY in your
-# environment (or in .env next to this file) before starting:
+# IMPORTANT: Set POSTGRES_PASSWORD, WEBHOOK_ENCRYPTION_KEY, and MCP_AUTH_TOKEN
+# in your environment (or in .env next to this file) before starting:
 #   export POSTGRES_PASSWORD=$(openssl rand -hex 16)
 #   export WEBHOOK_ENCRYPTION_KEY=$(openssl rand -hex 32)
+#   export MCP_AUTH_TOKEN=$(openssl rand -hex 32)
 #   docker compose -f docker-compose.full.yml up --build
 # POSTGRES_PASSWORD is embedded in the services' DATABASE_URL, so keep it
 # URL-safe (hex is). Compose refuses to start without it.
+# MCP_AUTH_TOKEN is required by Compose even when the optional MCP profile is
+# disabled, because Compose validates interpolation for every service.
 #
 # Postgres is published on 127.0.0.1 only, so psql works from this host but
 # the database is never reachable from other machines. Docker's published ports
@@ -70,7 +73,6 @@ services:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://lumenqraph:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/lumenqraph
-      SKIP_MIGRATIONS: "true"
       RPC_URL: ${RPC_URL:-https://soroban-testnet.stellar.org}
       CONTRACT_IDS: ${CONTRACT_IDS:-}
       POLL_INTERVAL_SECS: ${POLL_INTERVAL_SECS:-5}
@@ -103,12 +105,11 @@ services:
       API_BIND_ADDR: 0.0.0.0:8080
       REQUIRE_API_KEY: ${REQUIRE_API_KEY:-false}
       ANON_RATE_LIMIT_PER_MIN: ${ANON_RATE_LIMIT_PER_MIN:-60}
-      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?set WEBHOOK_ENCRYPTION_KEY}
       RUST_LOG: ${RUST_LOG:-info}
     healthcheck:
-      # The runtime image does not include curl (see #469); use wget from the
-      # base image instead. Exits non-zero on any non-2xx response.
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
+      # Use the built-in probe; the runtime image has no curl or wget (#469).
+      test: ["CMD", "lumenqraph-api", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -127,7 +128,7 @@ services:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://lumenqraph:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/lumenqraph
-      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?set WEBHOOK_ENCRYPTION_KEY}
       # Reachable by the Prometheus scrape job on the compose network only; the
       # webhooks service publishes no host ports (see monitoring/prometheus.yml).
       WEBHOOKS_METRICS_BIND_ADDR: 0.0.0.0:9091
@@ -152,19 +153,19 @@ services:
     command: ["lumenqraph-mcp"]
     restart: unless-stopped
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "8090:8090"
     environment:
-      DATABASE_URL: postgres://lumenqraph:lumenqraph@postgres:5432/lumenqraph
+      DATABASE_URL: postgres://lumenqraph:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/lumenqraph
       RPC_URL: ${RPC_URL:-https://soroban-testnet.stellar.org}
       MCP_HTTP_BIND: 0.0.0.0:8090
       # MCP_AUTH_TOKEN is REQUIRED to start the HTTP transport. Pass it from
       # your shell or .env file:  export MCP_AUTH_TOKEN=$(openssl rand -hex 32)
       # If you intentionally run without auth (e.g. behind an authenticating
       # reverse proxy), set MCP_HTTP_ALLOW_ANONYMOUS=true instead.
-      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:?set MCP_AUTH_TOKEN}
       # Optional: comma-separated Origin allowlist for DNS-rebinding protection.
       # MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       RUST_LOG: ${RUST_LOG:-info}
