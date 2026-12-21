@@ -176,24 +176,37 @@ seconds since update for cursor freshness.
 
 ## Alert Rules
 
+Names below mirror `prometheus_alerts.yml` exactly (the source of truth). Keep
+both files in sync when adding or renaming alerts.
+
 ### Critical Alerts
 
-- **LumenqraphAPIDown / LumenqraphIndexerDown / LumenqraphWebhooksDown** - `up{job=...} == 0` for 2+ minutes (service crashed or unreachable)
+- **LumenqraphAPIDown** - `up{job="lumenqraph-api"}` down for 2+ minutes
+- **LumenqraphIndexerDown** - `up{job="lumenqraph-indexer"}` down for 2+ minutes
+- **LumenqraphWebhooksDown** - `up{job="lumenqraph-webhooks"}` down for 2+ minutes
 - **LumenqraphIndexerMetricsAbsent** - `lumenqraph_indexer_last_processed_ledger{job="lumenqraph-indexer"}` series absent for 2+ minutes
 - **LumenqraphIndexerHeartbeatStale** - Indexer poll-loop heartbeat (`lumenqraph_indexer_heartbeat_timestamp_seconds`) stale for 4+ minutes
-- **IndexerStalled** - No events ingested in 5+ minutes while lag exists, or the
-  cursor has not advanced (`lumenqraph_indexer_seconds_since_progress`) in 5+ minutes
-- **IndexerLagCritical** - Lag > 500 ledgers for 2+ minutes
-- **LumenqraphWebhookBacklogCritical** - Pending webhook deliveries > 5000 for 5+ minutes
+- **LumenqraphIndexerStalled** - No events ingested in 5+ minutes while lag exists, or the cursor has not advanced (`lumenqraph_indexer_seconds_since_progress`) in 5+ minutes
+- **LumenqraphIndexerLagCritical** - Lag > 500 ledgers for 2+ minutes
+- **LumenqraphWebhookBacklogCritical** - Oldest pending webhook delivery older than 1 hour for 5+ minutes
+- **LumenqraphUnrecoverableMissedRanges** - At least one ledger gap is outside current RPC retention
+- **LumenqraphRPCRetentionMarginLow** - Cursor is fewer than 20 ledgers ahead of the RPC retention floor (or behind it)
+- **LumenqraphConsecutiveErrors** - Consecutive poll failures reached the circuit-breaker threshold
+- **LumenqraphSSEListenerDown** - API SSE listener down for 2+ minutes
 
 ### Warning Alerts
 
-- **IndexerLagHigh** - Lag > 100 ledgers for 5+ minutes
-- **IndexerErrorRateHigh** - Error rate > 1% over 5 minutes
-- **LargeLagGrowth** - Lag grew > 1000 ledgers/hour
-- **IngestRateLow** - Processing < 1 event/sec for 10+ minutes
-- **APINoRequests** - No API requests for 5+ minutes
-- **LumenqraphWebhookBacklogHigh** - Pending webhook deliveries > 500 for 5+ minutes
+- **LumenqraphIndexerLagHigh** - Lag > 100 ledgers for 5+ minutes
+- **LumenqraphIndexerErrorRateHigh** - Error rate > 0.01/s over 5 minutes
+- **LumenqraphLargeLagGrowth** - Lag grew > 1000 ledgers/hour
+- **LumenqraphWebhookBacklogHigh** - Oldest pending webhook delivery older than 5 minutes
+- **LumenqraphUnrecoveredMissedRanges** - Ledger gaps remained unrecovered for 15 minutes
+- **LumenqraphRPCFailovers** - Indexer switched RPC providers in the last 10 minutes
+- **LumenqraphAuditDrops** - Audit records dropped in the last 5 minutes
+- **LumenqraphRateLimitBackendErrors** - Rate-limit backend errors in the last 5 minutes
+- **LumenqraphSpecFetchFailures** - Contract spec fetch failures in the last 5 minutes
+- **LumenqraphTimestampParseErrors** - Ledger timestamp parse failures in the last 5 minutes
+- **LumenqraphEnrichmentRateLow** - Fewer than 50% of events enriched while ingesting
 
 ## Validating the Configuration
 
