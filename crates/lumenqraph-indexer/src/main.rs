@@ -353,6 +353,8 @@ async fn main() -> anyhow::Result<()> {
     let _ = dotenvy::dotenv();
     lumenqraph_core::telemetry::init_tracing();
 
+    // `Config::from_env` rejects RETENTION_DAYS and RETENTION_LEDGERS set
+    // together (#891); the error propagates and the process exits non-zero.
     let config = Config::from_env().context("failed to load config")?;
 
     // Refuse (or warn about) index-all combined with state/key indexing before
@@ -398,13 +400,8 @@ async fn main() -> anyhow::Result<()> {
         _ => {}
     }
 
-    // SKIP_MIGRATIONS lets the all-in-one entrypoint skip the migrator when it
-    // has already run `lumenqraph-indexer migrate` (#603).
-    if skip_migrations() {
-        info!("SKIP_MIGRATIONS is set; skipping database migrations");
-    } else {
-        run_migrations(&pool).await?;
-    }
+    // Migrations are applied only by `lumenqraph-indexer migrate`; long-running
+    // commands never migrate implicitly (#872).
 
     match command {
         Command::Backfill { ledger } => {

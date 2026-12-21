@@ -53,7 +53,7 @@ jobs:
       - name: Start full stack with docker-compose
         id: build
         run: |
-          docker compose -f docker-compose.full.yml up --build -d
+          docker compose -f docker-compose.full.yml up --build -d --wait --wait-timeout 600
         env:
           WEBHOOK_ENCRYPTION_KEY: ${{ env.WEBHOOK_ENCRYPTION_KEY }}
           RPC_URL: https://soroban-testnet.stellar.org

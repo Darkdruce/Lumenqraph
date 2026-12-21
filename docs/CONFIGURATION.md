@@ -335,6 +335,19 @@ Example errors:
 | **Services** | Indexer |
 | **Tradeoff** | **Historical Depth** vs **Database Size**: 0 = unbounded (disk is yours to manage). N > 0 = keep only last N ledgers, pruning older events and state snapshots (newest version per key always kept). Example: ~500 events/ledger at busy contracts, so 120960 ledgers ≈ 60M events ≈ ~50GB disk. Recommended: Tune to your database size cap; free-tier Postgres (~500MB) ≈ 0 ledgers or aggressive retention |
 
+**Mutually exclusive with `RETENTION_DAYS`:** set at most one of `RETENTION_LEDGERS` and `RETENTION_DAYS`. If both are set (non-zero), the indexer fails at startup with an error naming both variables.
+
+#### `RETENTION_DAYS`
+| Property | Value |
+|----------|-------|
+| **Default** | unset (disabled, keep all history) |
+| **Example** | `RETENTION_DAYS=30` |
+| **Valid Range** | Positive integer days (≥ 1) |
+| **Services** | Indexer |
+| **Tradeoff** | **Historical Depth** vs **Database Size**: Prunes events whose `events.ledger_closed_at` is older than `now() - RETENTION_DAYS days`, using the authoritative close time stored with each event rather than a ledger-count approximation. This avoids the hand-converted ledger arithmetic (which drifts whenever the close time differs from ~5 s/ledger) and lets retention be reviewed at a glance. Uses the same batching and FK-safe pruning logic as `RETENTION_LEDGERS` (see the webhook delivery interaction below). Recommended: pick whichever unit you plan with — days for time-based policies, ledgers for exact ledger windows |
+
+**Mutually exclusive with `RETENTION_LEDGERS`:** setting both fails startup. The effective cutoff ledger derived from the time-based cutoff is reported in the indexer logs and exported as the `lumenqraph_indexer_retention_cutoff_ledger` metric.
+
 **Webhook delivery interaction:** `webhook_deliveries.event_id` references `events` with `ON DELETE RESTRICT`, so an event cannot be deleted while any delivery row points at it. The pruner applies this policy:
 
 - **Events with only `delivered` or `failed` deliveries** are pruned together with those delivery rows, in the same transaction. The removed deliveries are counted by the `lumenqraph_indexer_webhook_deliveries_dropped_by_retention_total` metric, so delivery history for pruned events is shorter than `WEBHOOK_DELIVERY_RETENTION_DAYS` — retention wins over delivery history for out-of-window events.
@@ -360,6 +373,25 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 | **Tradeoff** | **Exposure** vs **Convenience**: `0.0.0.0` = accessible from anywhere (expect to be behind a reverse proxy in production with TLS). `127.0.0.1` = localhost only (for development or reverse proxy on same machine) |
 
 ### Authentication
+
+#### `ADMIN_TOKEN`
+| Property | Value |
+|----------|-------|
+| **Default** | Unset or empty (admin key-management routes return `404` and appear disabled) |
+| **Example** | `$(openssl rand -hex 32)` |
+| **Valid Range** | Any non-empty, header-safe secret; the API does not enforce a minimum length or format |
+| **Services** | API |
+| **Tradeoff** | **Admin access** vs **Exposure**: This separate operator credential protects `GET/POST /admin/keys` and the revoke/rotate routes. When configured, missing or incorrect credentials return `401`; when unset or empty, these routes return `404`. Provide it as `Authorization: Bearer <token>` or `x-api-key: <token>`. |
+
+For production, use at least 32 bytes of cryptographically random secret material
+(64 hexadecimal characters). This is a recommendation, not a server-enforced
+minimum. Generate a value with:
+
+```bash
+export ADMIN_TOKEN="$(openssl rand -hex 32)"
+```
+
+Store the value in a deployment secret manager and never commit it.
 
 #### `REQUIRE_API_KEY`
 | Property | Value |
@@ -402,11 +434,11 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 #### `RATE_LIMIT_TRUST_XFF`
 | Property | Value |
 |----------|-------|
-| **Default** | `false` |
-| **Example** | `true` |
+| **Default** | Unset (falls back to `0` trusted hops) |
+| **Example** | `true` (deprecated one-hop alias) |
 | **Valid Range** | `true` \| `false` |
 | **Services** | API |
-| **Tradeoff** | **Proxy-behind Setup** vs **Security**: When ON, uses the **right-most** `X-Forwarded-For` entry (the one appended by the proxy in front of this instance) to identify the client IP — i.e. exactly one trusted hop. Necessary when behind nginx/HAProxy or when this instance is mounted by a sibling via `INSTANCE_MOUNTS`. When OFF, uses connection source IP. **Only enable if behind a trusted proxy**; otherwise attackers can forge IPs and bypass rate limits. Recommended: `true` if behind reverse proxy, `false` otherwise |
+| **Tradeoff** | Deprecated compatibility alias for `TRUSTED_PROXY_HOPS`. It is read only when `TRUSTED_PROXY_HOPS` is unset: `true` maps to `1` trusted hop and `false` to `0`; an explicit `TRUSTED_PROXY_HOPS` value takes precedence. Use `TRUSTED_PROXY_HOPS` for new deployments. A startup warning is emitted when this alias is used. |
 
 #### `TRUSTED_PROXY_HOPS`
 | Property | Value |
@@ -459,14 +491,14 @@ The API service serves indexed data over HTTP, with rate limiting and optional A
 
 ### Body Limits
 
-#### `MAX_BODY_SIZE_BYTES`
+#### `MAX_REQUEST_BODY_BYTES`
 | Property | Value |
 |----------|-------|
-| **Default** | 10MB |
-| **Example** | `1MB` or `100MB` |
-| **Valid Range** | Any valid byte size |
+| **Default** | `65536` bytes (64 KiB) |
+| **Example** | `1048576` (1 MiB) |
+| **Valid Range** | Unsigned integer byte count (`u64`); suffixes such as `MB` are not accepted |
 | **Services** | API |
-| **Tradeoff** | **Memory** vs **Flexibility**: Larger limit = accept larger payloads (e.g., GraphQL queries). Smaller = prevent memory exhaustion. Typical: 1–10MB |
+| **Tradeoff** | **Memory** vs **Flexibility**: Larger limit accepts larger request payloads; smaller limits reduce memory exposure. `API_MAX_BODY_BYTES` is a legacy alias used only when this canonical variable is unset. |
 
 ### Instance Mounts (Proxy)
 
@@ -779,7 +811,7 @@ REQUIRE_API_KEY=true
 RPC_REQUIRE_API_KEY=true
 ANON_RATE_LIMIT_PER_MIN=20
 RPC_ROUTE_RATE_LIMIT_PER_MIN=5
-RATE_LIMIT_TRUST_XFF=true  # Only if behind trusted reverse proxy
+TRUSTED_PROXY_HOPS=1  # Only if behind exactly one trusted reverse proxy
 
 # Hardening
 GRAPHQL_INTROSPECTION_ENABLED=false
@@ -804,7 +836,7 @@ EVENT_TOPIC_FILTERS=[["transfer","*","*"]]  # Optional: push topic filters down 
 POLL_INTERVAL_SECS=5
 PAGE_SIZE=1000
 MAX_CATCHUP_LEDGERS=4000
-RETENTION_LEDGERS=120960  # 7 days
+RETENTION_DAYS=30  # or RETENTION_LEDGERS=120960 — set only one
 
 # Logging
 RUST_LOG=info,lumenqraph_indexer=warn,lumenqraph_api=warn,lumenqraph_webhooks=warn
@@ -816,7 +848,7 @@ RUST_LOG=info,lumenqraph_indexer=warn,lumenqraph_api=warn,lumenqraph_webhooks=wa
 
 Lumenqraph validates configuration at startup. The API and webhooks services
 parse every setting once; a present but invalid numeric or boolean value
-(e.g. `ANON_RATE_LIMIT_PER_MIN=6O`, `API_MAX_BODY_BYTES=1MB`,
+(e.g. `ANON_RATE_LIMIT_PER_MIN=6O`, `API_MAX_BODY_BYTES=1048576`,
 `REQUIRE_API_KEY=ture`) stops the service with an error naming the variable
 instead of silently using the default. Booleans accept
 `1/true/yes/on` and `0/false/no/off`. Numeric settings are range-checked:
@@ -840,6 +872,8 @@ redacted) is logged at startup. Examples of validation errors:
 ❌ PAGE_SIZE 10001 out of range [1, 10000]; clamping to 10000
 ❌ POLL_INTERVAL_SECS cannot be zero; clamping to 1
 ❌ RETENTION_LEDGERS cannot be negative; clamping to 0
+❌ RETENTION_DAYS and RETENTION_LEDGERS are mutually exclusive; set only one
+❌ RETENTION_DAYS=0 out of range [1, ∞]
 ❌ BALANCE_KEY_DURABILITY "invalid" not recognized; expected "persistent" or "temporary"
 ❌ MAX_STATE_KEYS_PER_CYCLE 0 out of range [1, 100000]; clamping to 1
 ❌ MAX_STATE_CONTRACTS_PER_CYCLE 0 out of range [1, 10000]; clamping to 1
@@ -901,6 +935,6 @@ cargo deny check
 
 - [WEBHOOKS.md](WEBHOOKS.md) — Webhook-specific configuration
 - [SECURITY_MODEL.md](SECURITY_MODEL.md) — Security hardening checklist
-- [SCHEMA.md](SCHEMA.md) — Database schema (affected by KEY_INDEXING, STATE_INDEXING, RETENTION_LEDGERS, EVENT_TOPIC_FILTERS)
+- [SCHEMA.md](SCHEMA.md) — Database schema (affected by KEY_INDEXING, STATE_INDEXING, RETENTION_LEDGERS, RETENTION_DAYS, EVENT_TOPIC_FILTERS)
 - [DEPLOYMENT.md](DEPLOYMENT.md) — Production deployment guide
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — Common configuration issues and fixes
