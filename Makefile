@@ -1,4 +1,4 @@
-.PHONY: help db db-down migrate seed build test test-db test-smoke fmt lint doc-check indexer api webhooks backfill up down mcp sdk-ts sdk-py openapi-check deny audit dashboards-check env-check ci
+.PHONY: help db db-down migrate seed build test test-db test-smoke fmt lint doc-check indexer api webhooks backfill up down mcp sdk-ts sdk-py openapi-check migrations-lint deny audit dashboards-check env-check ci
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -78,6 +78,9 @@ sdk-py: ## Install, test, and typecheck the Python SDK
 
 openapi-check: ## Verify openapi.yaml matches the API's generated schema
 	cargo run -p lumenqraph-api -- --print-openapi | python3 scripts/check_openapi_drift.py openapi.yaml -
+
+migrations-lint: ## Check new and changed migrations for lock-unsafe SQL
+	bash scripts/lint_migrations.sh $(if $(BASE_REF),$(BASE_REF))
 
 explorer-install: ## Install explorer dependencies
 	cd explorer && npm ci

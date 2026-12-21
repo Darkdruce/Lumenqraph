@@ -1,5 +1,5 @@
-# Generated from openapi.yaml by scripts/codegen.py. DO NOT EDIT.
-# Regenerate with `python scripts/codegen.py`; CI checks for drift.
+# Generated from openapi.yaml by sdk/python/scripts/codegen.py. DO NOT EDIT.
+# Regenerate from the repository root with `python sdk/python/scripts/codegen.py`; CI checks for drift.
 
 from __future__ import annotations
 

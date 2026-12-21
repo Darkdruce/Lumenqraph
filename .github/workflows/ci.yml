@@ -900,6 +900,8 @@ jobs:
         run: pip install pyyaml
       - name: Check every alert metric is emitted by a scraped service
         run: python3 scripts/check_alert_metrics.py
+      - name: Check every alert runbook URL has a README heading
+        run: python3 scripts/check_runbook_links.py
       - name: promtool check config
         run: |
           docker run --rm -v "$PWD/monitoring:/etc/prometheus:ro" \

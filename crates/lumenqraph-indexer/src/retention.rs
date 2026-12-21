@@ -14,19 +14,8 @@
 //!
 //! `webhook_deliveries.event_id` references `events` with `ON DELETE RESTRICT`
 //! (migration 0025), so an event cannot be deleted while *any* delivery row
-//! points at it. Webhooks promise at-least-once delivery with retries and
-//! redrive, so the policy is:
-//!
-//! - An event that still has a *pending* delivery for an active,
-//!   non-auto-disabled subscription is skipped by the pruner, however far
-//!   outside the window it is.
-//! - An event whose deliveries are all *delivered* or *failed* is prunable: the
-//!   pruner deletes those delivery rows itself, in the same transaction as the
-//!   event, and counts them in the
-//!   `lumenqraph_indexer_webhook_deliveries_dropped_by_retention_total` counter (also
-//!   logged). The webhooks service would otherwise keep them until
-//!   `WEBHOOK_DELIVERY_RETENTION_DAYS`, which can be far longer than the event
-//!   window and would block event pruning entirely.
+//! points at it. The webhooks service is the sole owner of delivery retention;
+//! the indexer only prunes events after all delivery rows have been removed.
 //!
 //! The versioned tables (`contract_state`, `contract_data`) are per-key time
 //! series, so their *newest* row per key is current state, not history — it is
@@ -40,18 +29,10 @@
 use sqlx::PgPool;
 use tracing::{info, warn};
 
-/// Cumulative count of `webhook_deliveries` rows removed by retention pruning:
-/// delivered/failed deliveries whose event fell outside the window, deleted
-/// explicitly by the pruner (the FK is `ON DELETE RESTRICT`, so they cannot
-/// cascade). Exposed as the
-/// `lumenqraph_indexer_webhook_deliveries_dropped_by_retention_total` metric.
-static WEBHOOK_DELIVERIES_DROPPED_BY_RETENTION: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-/// Total `webhook_deliveries` rows dropped by retention since process start.
-/// Exported for the metrics endpoint.
+/// Deprecated compatibility metric. Delivery rows are now retained and pruned
+/// by the webhooks service, so the indexer no longer increments this counter.
 pub fn webhook_deliveries_dropped_by_retention_total() -> u64 {
-    WEBHOOK_DELIVERIES_DROPPED_BY_RETENTION.load(std::sync::atomic::Ordering::Relaxed)
+    0
 }
 
 /// Rows per DELETE. Small enough that each transaction is short.
@@ -355,47 +336,16 @@ async fn prune_batched_by_days(pool: &PgPool, sql: &str, retention_days: i64) ->
 /// delivers or drops them.
 async fn prune_events(pool: &PgPool, cutoff: i64) -> anyhow::Result<u64> {
     let mut deleted = 0u64;
-    let mut dropped_deliveries = 0u64;
     for _ in 0..MAX_BATCHES {
-        let mut tx = pool.begin().await?;
-
-        // Only pending deliveries for active, non-auto-disabled subscriptions
-        // protect their event. Everything else is removable history.
-        let dropped = sqlx::query(
-            "DELETE FROM webhook_deliveries wd
-              WHERE NOT (
-                    wd.status = 'pending'
-                    AND EXISTS (
-                        SELECT 1 FROM webhook_subscriptions ws
-                         WHERE ws.id = wd.subscription_id
-                           AND ws.active
-                           AND ws.auto_disabled_at IS NULL
-                    )
-                )
-                AND wd.event_id IN (
-                    SELECT e.event_id FROM events e
-                     WHERE e.ledger < $1
-                     LIMIT $2
-                )",
-        )
-        .bind(cutoff)
-        .bind(BATCH)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-
+        // Delivery rows are owned and removed by the webhooks service. Keep an
+        // event until every delivery row is gone so the FK remains valid.
         let n = sqlx::query(
             "DELETE FROM events WHERE event_id IN (
                  SELECT e.event_id FROM events e
                   WHERE e.ledger < $1
                     AND NOT EXISTS (
-                        SELECT 1
-                          FROM webhook_deliveries wd
-                          JOIN webhook_subscriptions ws ON ws.id = wd.subscription_id
+                        SELECT 1 FROM webhook_deliveries wd
                          WHERE wd.event_id = e.event_id
-                           AND wd.status = 'pending'
-                           AND ws.active
-                           AND ws.auto_disabled_at IS NULL
                     )
                   ORDER BY e.ledger
                   LIMIT $2
@@ -403,27 +353,14 @@ async fn prune_events(pool: &PgPool, cutoff: i64) -> anyhow::Result<u64> {
         )
         .bind(cutoff)
         .bind(BATCH)
-        .execute(&mut *tx)
+        .execute(pool)
         .await?
         .rows_affected();
 
-        tx.commit().await?;
-
-        dropped_deliveries += dropped;
         deleted += n;
-        if n < BATCH as u64 && dropped < BATCH as u64 {
+        if n < BATCH as u64 {
             break;
         }
-    }
-
-    if dropped_deliveries > 0 {
-        WEBHOOK_DELIVERIES_DROPPED_BY_RETENTION
-            .fetch_add(dropped_deliveries, std::sync::atomic::Ordering::Relaxed);
-        warn!(
-            cutoff_ledger = cutoff,
-            dropped = dropped_deliveries,
-            "retention dropped delivered/failed webhook deliveries for out-of-window events"
-        );
     }
 
     Ok(deleted)
