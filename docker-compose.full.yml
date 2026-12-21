@@ -105,9 +105,8 @@ services:
       WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY}
       RUST_LOG: ${RUST_LOG:-info}
     healthcheck:
-      # The runtime image does not include curl (see #469); use wget from the
-      # base image instead. Exits non-zero on any non-2xx response.
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/health || exit 1"]
+      # Use the built-in probe; the runtime image has no curl or wget (#469).
+      test: ["CMD", "lumenqraph-api", "healthcheck"]
       interval: 10s
       timeout: 5s
       retries: 10
