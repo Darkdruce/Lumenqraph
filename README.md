@@ -188,6 +188,7 @@ To run the entire stack (Postgres + indexer, api and webhooks) in Docker:
 ```bash
 export POSTGRES_PASSWORD=$(openssl rand -hex 16)      # required
 export WEBHOOK_ENCRYPTION_KEY=$(openssl rand -hex 32)
+export MCP_AUTH_TOKEN=$(openssl rand -hex 32)         # required by Compose, even without the MCP profile
 docker compose -f docker-compose.full.yml up --build
 ```
 

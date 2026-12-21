@@ -18,6 +18,18 @@ assets (the Docker image ships them at `/app/explorer`).
 
 ## Docker
 
+Set `POSTGRES_PASSWORD`, `WEBHOOK_ENCRYPTION_KEY`, and `MCP_AUTH_TOKEN` in
+your environment or `.env` file before running Compose. These values are
+required during configuration, including `MCP_AUTH_TOKEN` when the optional
+MCP profile is disabled. Generate URL-safe database passwords and strong
+secrets, for example:
+
+```bash
+export POSTGRES_PASSWORD=$(openssl rand -hex 16)
+export WEBHOOK_ENCRYPTION_KEY=$(openssl rand -hex 32)
+export MCP_AUTH_TOKEN=$(openssl rand -hex 32)
+```
+
 ```bash
 docker compose -f docker-compose.full.yml up --build -d
 ```
